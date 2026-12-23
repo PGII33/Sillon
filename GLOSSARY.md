@@ -1,0 +1,55 @@
+# Sillon
+
+Récupère les musiques déposées dans des playlists YouTube, puis complète les métadonnées d'une bibliothèque musicale.
+
+## Language
+
+### Récolte
+
+**Playlist source**:
+Playlist YouTube que l'utilisateur a explicitement désignée pour être vidée au fil des **récoltes**.
+_Avoid_: playlist surveillée, liste
+
+**Entrée**:
+Présence d'une vidéo dans une **playlist source**. Une même vidéo peut avoir plusieurs entrées.
+_Avoid_: élément, item
+
+**Récolte**:
+Passage sur les **playlists sources** qui transforme leurs **entrées** en **morceaux**.
+_Avoid_: synchronisation, import
+
+**Morceau acquis**:
+**Morceau** complet, lisible, de la durée attendue et rangé dans la **bibliothèque**, que ses métadonnées aient été trouvées ou non.
+_Avoid_: téléchargé, réussi
+
+**Retrait**:
+Suppression d'une **entrée** de sa **playlist source**, permise seulement quand le **morceau** est **acquis**.
+_Avoid_: suppression (ambigu avec celle d'un fichier)
+
+**Échec définitif**:
+Impossibilité durable d'acquérir une **entrée** (vidéo privée, supprimée, bloquée). L'entrée reste dans sa **playlist source**.
+
+### Bibliothèque
+
+**Bibliothèque**:
+Dossier de musique choisi par l'utilisateur, où vivent tous ses **morceaux**.
+_Avoid_: dossier, collection
+
+**Morceau**:
+Fichier audio de la **bibliothèque**, avec ses métadonnées.
+_Avoid_: musique, titre (le titre est une métadonnée), vidéo
+
+**Scan**:
+Lecture de la **bibliothèque** qui produit des **propositions** sans modifier aucun **morceau**.
+_Avoid_: analyse, synchronisation
+
+**Proposition**:
+Métadonnées de remplacement suggérées pour un **morceau**, sûres ou douteuses, en attente de validation.
+_Avoid_: correction, résultat
+
+**À compléter**:
+État d'un **morceau acquis** dont les métadonnées n'ont pas été trouvées.
+_Avoid_: incomplet, en erreur
+
+**Exclusion**:
+Partie de la **bibliothèque** pour laquelle aucune **proposition** n'est jamais faite.

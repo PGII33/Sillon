@@ -1,0 +1,18 @@
+# Construction
+.gradle/
+build/
+.kotlin/
+result
+result-*
+.direnv/
+local.properties
+*.apk
+
+# Clés et jetons : jamais dans le dépôt
+.env
+client_secret*.json
+*.jks
+*.keystore
+
+.idea/
+.DS_Store
