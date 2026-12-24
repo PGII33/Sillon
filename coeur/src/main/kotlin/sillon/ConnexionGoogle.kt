@@ -69,7 +69,7 @@ class ConnexionGoogle(private val client: ClientGoogle, private val fichierJeton
             val renouvellement = reponse.json.texte("refresh_token")
                 ?: throw ConnexionRequise("Google n'a pas donné de jeton durable, recommence la connexion")
             garder(reponse.json)
-            ecrirePrive(renouvellement)
+            ecrirePrive(fichierJeton, renouvellement)
         }
     }
 
@@ -131,20 +131,20 @@ class ConnexionGoogle(private val client: ClientGoogle, private val fichierJeton
         }
     }
 
-    private fun ecrirePrive(texte: String) {
-        val dossier = fichierJeton.absoluteFile.parentFile.toPath()
-        Files.createDirectories(dossier)
-        // Créé d'emblée en 600, puis mis en place d'un coup.
-        val temporaire = Files.createTempFile(
-            dossier, "jeton", null, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
-        )
-        Files.write(temporaire, texte.toByteArray())
-        Files.move(temporaire, fichierJeton.toPath(), REPLACE_EXISTING)
-    }
-
     private fun motif(reponse: ReponseHttp) =
         runCatching { reponse.json.texte("error") }.getOrNull() ?: "code ${reponse.code}"
 
     private fun alea() = base64(ByteArray(32).also { SecureRandom().nextBytes(it) })
     private fun base64(octets: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(octets)
+}
+
+/** Écrit un secret lisible par l'utilisateur seul, mis en place d'un coup. */
+internal fun ecrirePrive(fichier: File, texte: String) {
+    val dossier = fichier.absoluteFile.parentFile.toPath()
+    Files.createDirectories(dossier)
+    val temporaire = Files.createTempFile(
+        dossier, "prive", null, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
+    )
+    Files.write(temporaire, texte.toByteArray())
+    Files.move(temporaire, fichier.toPath(), REPLACE_EXISTING)
 }

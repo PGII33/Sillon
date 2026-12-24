@@ -2,6 +2,8 @@ package sillon
 
 import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 sealed interface Telechargement {
@@ -85,7 +87,7 @@ interface OutilsAudio {
     /** Durée réelle en secondes, obtenue en décodant tout le fichier. Nulle si le fichier est abîmé. */
     fun dureeDecodee(fichier: File): Double?
     /** Copie [source] vers [destination] avec ces métadonnées, sans réencoder. */
-    fun copierAvecTags(source: File, destination: File, tags: Map<String, String>)
+    fun copierAvecTags(source: File, destination: File, fiche: Fiche)
 }
 
 class Ffmpeg(private val commande: List<String> = listOf("ffmpeg")) : OutilsAudio {
@@ -101,13 +103,38 @@ class Ffmpeg(private val commande: List<String> = listOf("ffmpeg")) : OutilsAudi
         return duree.takeIf { code == 0 && !erreur }
     }
 
-    override fun copierAvecTags(source: File, destination: File, tags: Map<String, String>) {
-        val journal = StringBuilder()
-        // Opus range ses tags dans la piste, les autres formats dans le fichier. On repart de zéro à chaque fois.
-        val cible = if (destination.extension == "opus") "-metadata:s:a:0" else "-metadata"
-        val options = listOf("-map_metadata", "-1") + tags.flatMap { (cle, valeur) -> listOf(cible, "$cle=$valeur") }
-        val code = lancer(listOf("-v", "error", "-y", "-i", source.path, "-map", "0:a:0", "-c", "copy") + options + destination.path) { journal.appendLine(it) }
-        if (code != 0) throw IOException("ffmpeg n'a pas pu écrire les tags : ${journal.trim().take(300)}")
+    override fun copierAvecTags(source: File, destination: File, fiche: Fiche) {
+        val opus = destination.extension == "opus"
+        val tags = File(destination.path + ".txt")
+        val image = File(destination.path + ".img")
+        try {
+            // Opus range ses tags et sa pochette dans la piste, les autres formats dans le fichier.
+            // On passe par un fichier : paroles et pochette dépassent la taille permise pour un argument.
+            val pochetteOpus = fiche.pochette?.takeIf { opus }?.let { mapOf("METADATA_BLOCK_PICTURE" to blocImage(it)) }.orEmpty()
+            tags.writeText(";FFMETADATA1\n" + (fiche.tags() + pochetteOpus).map { (cle, valeur) -> "$cle=${echapper(valeur)}\n" }.joinToString(""))
+            val arguments = mutableListOf("-v", "error", "-y", "-i", source.path, "-i", tags.path)
+            if (fiche.pochette != null && !opus) {
+                image.writeBytes(fiche.pochette)
+                arguments += listOf("-i", image.path, "-map", "2:v:0", "-disposition:v:0", "attached_pic", "-metadata:s:v:0", "comment=Cover (front)")
+            }
+            arguments += listOf("-map", "0:a:0", "-c", "copy")
+            arguments += if (opus) listOf("-map_metadata", "-1", "-map_metadata:s:a:0", "1:g") else listOf("-map_metadata", "1")
+            val journal = StringBuilder()
+            val code = lancer(arguments + destination.path) { journal.appendLine(it) }
+            if (code != 0) throw IOException("ffmpeg n'a pas pu écrire les tags : ${journal.trim().take(300)}")
+        } finally {
+            tags.delete(); image.delete()
+        }
+    }
+
+    private fun echapper(texte: String) = texte.replace(Regex("""[=;#\\\n]""")) { "\\" + it.value }
+
+    /** Bloc image du format FLAC, repris par Opus. Taille et couleurs laissées à zéro : les lecteurs lisent l'image. */
+    private fun blocImage(image: ByteArray): String {
+        val type = (if (image.first() == 0x89.toByte()) "image/png" else "image/jpeg").toByteArray()
+        val bloc = ByteBuffer.allocate(32 + type.size + image.size)
+            .putInt(3).putInt(type.size).put(type).putInt(0).putInt(0).putInt(0).putInt(0).putInt(0).putInt(image.size).put(image)
+        return Base64.getEncoder().encodeToString(bloc.array())
     }
 
     private fun lancer(arguments: List<String>, ligne: (String) -> Unit) =

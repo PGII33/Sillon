@@ -18,6 +18,8 @@ fun deduire(titreVideo: String, chaine: String): TitreArtiste {
     val propre = CROCHETS.replace(titreVideo) { if (BRUIT.containsMatchIn(it.value)) "" else it.value }
         .replace(Regex("""\s+"""), " ").trim().ifEmpty { titreVideo.trim() }
     val morceaux = propre.split(SEPARATEUR, limit = 2)
+    // « Titre - Chaîne »
+    if (morceaux.size == 2 && comparable(morceaux[1]) == comparable(chaine)) return TitreArtiste(morceaux[0].trim(), chaine.trim())
     if (morceaux.size == 2 && morceaux.all { it.isNotBlank() }) return TitreArtiste(morceaux[1].trim(), morceaux[0].trim())
     return TitreArtiste(propre, chaine.removeSuffix("VEVO").trim().ifEmpty { "Artiste inconnu" })
 }

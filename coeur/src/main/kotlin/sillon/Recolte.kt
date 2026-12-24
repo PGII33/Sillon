@@ -17,7 +17,8 @@ sealed interface Question {
 }
 
 sealed interface Resultat {
-    data class Acquis(val fichier: File) : Resultat
+    /** [aCompleter] : aucune métadonnée sûre, seuls titre et artiste viennent de YouTube. */
+    data class Acquis(val fichier: File, val aCompleter: Boolean = false) : Resultat
     data class DejaAcquis(val fichier: File) : Resultat
     /** L'utilisateur a refusé, pour cette fois. */
     data object Ecarte : Resultat
@@ -31,8 +32,10 @@ data class Options(
     val toutReessayer: Boolean = false,
     /** Retirer des playlists sources les entrées dont le morceau est acquis. */
     val retirer: Boolean = true,
+    /** Écrire aussi les paroles dans un fichier .lrc à côté du morceau. */
+    val lrc: Boolean = false,
     val dureeMaxSansDemander: Int = 15 * 60,
-    val attentesMs: List<Long> = listOf(5_000, 30_000),
+    val attentesMs: List<Long> = listOf(2_000, 30_000),
 )
 
 class RecolteEnCours : Exception("Une récolte est déjà en cours")
@@ -62,6 +65,7 @@ class Recolte(
     private val bibliotheque: Bibliotheque,
     private val donnees: File,
     private val options: Options = Options(),
+    private val fiches: ChercheurDeFiches = ChercheurDeFiches { _, _ -> null },
 ) {
     private val attente = File(donnees, "attente")
     private val reservees = HashSet<String>()
@@ -109,7 +113,7 @@ class Recolte(
 
         fun conclure(video: String, r: Resultat) {
             when (r) {
-                is Resultat.Acquis -> journal.noter(Avancement(video, Etat.ACQUIS, fichier = r.fichier.path))
+                is Resultat.Acquis -> journal.noter(Avancement(video, Etat.ACQUIS, fichier = r.fichier.path, aCompleter = r.aCompleter))
                 is Resultat.Echec -> journal.noter(Avancement(video, if (r.definitif) Etat.ECHEC_DEFINITIF else Etat.ECHEC, raison = r.raison))
                 else -> {}
             }
@@ -128,7 +132,7 @@ class Recolte(
             val fichier = passe.fichier?.let(::File)
             when {
                 // Coupure entre la mise en place du fichier et sa note : le fichier est bon.
-                passe.etat == Etat.RANGEMENT && fichier!!.exists() -> conclure(video, Resultat.Acquis(fichier))
+                passe.etat == Etat.RANGEMENT && fichier!!.exists() -> conclure(video, Resultat.Acquis(fichier, passe.aCompleter))
                 passe.etat == Etat.ACQUIS && fichier!!.exists() -> conclure(video, Resultat.DejaAcquis(fichier))
                 passe.etat == Etat.ECHEC_DEFINITIF && !options.toutReessayer ->
                     conclure(video, Resultat.Echec(passe.raison.orEmpty(), definitif = true))
@@ -159,33 +163,36 @@ class Recolte(
             laisse != null && (laisse.extension == "mp3") == options.mp3 &&
                 (acquerir(parId.getValue(id), laisse, journal) as? Resultat.Acquis)?.let { conclure(id, it) } != null
         }
+        val aConfirmer = ConcurrentHashMap.newKeySet<String>()
         for (essai in 0..options.attentesMs.size) {
             if (restantes.isEmpty()) break
             if (essai > 0) Thread.sleep(options.attentesMs[essai - 1])
             val dernier = essai == options.attentesMs.size
-            val rates = telechargerTout(restantes, complet = essai > 0) { id, r ->
+            // Les refus passagers cèdent à un second essai rapide ; la méthode complète, lente, sert à confirmer un échec.
+            val complets = if (dernier) restantes.toSet() else aConfirmer.toSet()
+            restantes = telechargerTout(restantes, complets) { id, r ->
                 val resultat = when (r) {
                     is Telechargement.Recu -> acquerir(parId.getValue(id), r.fichier, journal)
                     is Telechargement.Rate -> Resultat.Echec(r.raison, r.definitif)
                 }
-                // Un échec de la méthode rapide n'est jamais définitif sans l'avis de la méthode complète.
-                val fini = resultat is Resultat.Acquis || dernier || (essai > 0 && (resultat as Resultat.Echec).definitif)
+                val definitif = resultat is Resultat.Echec && resultat.definitif
+                if (definitif) aConfirmer += id
+                val fini = resultat is Resultat.Acquis || dernier || definitif && id in complets
                 if (fini) conclure(id, resultat)
                 fini
             }
-            restantes = rates
         }
         attente.listFiles()?.filter { f -> resultats[f.name.substringBefore('.')] is Resultat.Acquis }?.forEach { it.delete() }
         return titres.keys.associateWith { resultats.getValue(it) }
     }
 
     /** Rend les vidéos à réessayer. Petits lots : peu de démarrages de yt-dlp, et des fils toujours occupés. */
-    private fun telechargerTout(videos: List<String>, complet: Boolean, traiter: (String, Telechargement) -> Boolean): List<String> {
+    private fun telechargerTout(videos: List<String>, complets: Set<String>, traiter: (String, Telechargement) -> Boolean): List<String> {
         val fils = Executors.newFixedThreadPool(options.paralleles)
         val aRefaire = ConcurrentLinkedQueue<String>()
         try {
             val taille = (videos.size / options.paralleles).coerceIn(1, 5)
-            val lots = videos.chunked(taille).map { lot ->
+            val lots = videos.groupBy { it in complets }.flatMap { (complet, ids) -> ids.chunked(taille).map { complet to it } }.map { (complet, lot) ->
                 fils.submit {
                     telechargeur.telecharger(lot, attente, options.mp3, complet) { id, r -> if (!traiter(id, r)) aRefaire += id }
                 }
@@ -207,18 +214,19 @@ class Recolte(
                 if (duree == null) "Fichier audio illisible" else "Fichier incomplet : ${duree.toInt()} s au lieu de ${video.duree} s", definitif = false,
             )
         }
-        val morceau = deduire(video.titre, video.chaine)
+        val trouvee = fiches.chercher(video, fichier)
+        val aCompleter = trouvee?.provisoire ?: true
+        val fiche = (trouvee ?: deduire(video.titre, video.chaine).let { Fiche(it.titre, it.artiste) })
+            .copy(commentaire = "https://youtu.be/${video.id}")
         val tague = File(attente, "${video.id}.tags.${fichier.extension}")
         var place: File? = null
         return try {
-            audio.copierAvecTags(
-                fichier, tague,
-                mapOf("title" to morceau.titre, "artist" to morceau.artiste, "comment" to "https://youtu.be/${video.id}"),
-            )
-            place = synchronized(reservees) { bibliotheque.place(morceau, fichier.extension, reservees).also { reservees += it.path } }
-            journal.noter(Avancement(video.id, Etat.RANGEMENT, fichier = place.path))
+            audio.copierAvecTags(fichier, tague, fiche)
+            place = synchronized(reservees) { bibliotheque.place(fiche, fichier.extension, reservees).also { reservees += it.path } }
+            journal.noter(Avancement(video.id, Etat.RANGEMENT, fichier = place.path, aCompleter = aCompleter))
             bibliotheque.ranger(tague, place)
-            Resultat.Acquis(place)
+            if (options.lrc && fiche.paroles?.startsWith("[") == true) File(place.path.removeSuffix(place.extension) + "lrc").writeText(fiche.paroles)
+            Resultat.Acquis(place, aCompleter = aCompleter)
         } catch (e: IOException) {
             Resultat.Echec("Rangement impossible : ${e.message}", definitif = false)
         } finally {
