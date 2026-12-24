@@ -15,6 +15,7 @@ class Espace(private val config: File, val donnees: File, private val parDefaut:
     private val fichierJeton = File(config, "jeton")
     private val fichierCle = File(config, "acoustid_key")
     private val fichierBibliotheque = File(config, "bibliotheque")
+    private val fichierExclusions = File(config, "exclusions")
     private val fichierReglages = File(config, "reglages.json")
 
     val sources = PlaylistsSources(File(config, "sources.tsv"))
@@ -62,6 +63,13 @@ class Espace(private val config: File, val donnees: File, private val parDefaut:
         fichierBibliotheque.writeText(choisi.path)
         return true
     }
+
+    /** Dossiers de la bibliothèque ignorés par le scan, relatifs à elle. */
+    var exclusions: List<String>
+        get() = fichierExclusions.takeIf { it.exists() }?.readLines()?.filter { it.isNotBlank() }.orEmpty()
+        set(liste) { config.mkdirs(); fichierExclusions.writeText(liste.distinct().sorted().joinToString("") { "$it\n" }) }
+
+    fun propositions() = Propositions(donnees)
 
     // ---- Réglages
 

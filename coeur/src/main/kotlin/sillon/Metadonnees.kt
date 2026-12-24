@@ -40,15 +40,15 @@ class Metadonnees(
     private val pochettes = service("Cover Art Archive", 100)
     private val lrclib = service("LRCLIB", 100)
 
-    override fun chercher(video: Video, ecoute: Ecoute): Fiche? {
+    override fun examiner(video: Video, ecoute: Ecoute): Trouvaille? {
         val correspondance = Correspondance(video)
         val pannes = AtomicBoolean()
         val reconnus = essayer(pannes) { reconnaitre(ecoute) }.orEmpty()
         val confirmes = reconnus.filter { correspondance.confirme(it.candidat) }
-        // Le son dit autre chose que le titre : l'un des deux se trompe, on ne tranche pas.
-        if (reconnus.isNotEmpty() && confirmes.isEmpty()) return null
+        // Le son dit autre chose que le titre : l'un des deux se trompe, à l'utilisateur de trancher.
+        val sure = reconnus.isEmpty() || confirmes.isNotEmpty()
 
-        val enregistrements = confirmes.ifEmpty { essayer(pannes) { chercherMusicBrainz(video, correspondance) }.orEmpty() }
+        val enregistrements = confirmes.ifEmpty { reconnus }.ifEmpty { essayer(pannes) { chercherMusicBrainz(video, correspondance) }.orEmpty() }
         val choix = enregistrements.flatMap { e -> e.sorties.map { e to it } }.minWithOrNull(compareBy(PREFERENCE) { it.second })
         val e = choix?.first ?: enregistrements.firstOrNull()
         val connue = choix?.second
@@ -67,14 +67,15 @@ class Metadonnees(
             )
             // Titre et artiste sont sûrs, mais l'album reste inconnu.
             e != null -> Fiche(e.candidat.titre, e.artiste)
-            else -> return null
+            else -> return Trouvaille(null, false, pannes.get())
         }
         val pochette = surDeezer?.pochette?.let { url -> essayer(pannes) { deezer.image(url) } }
             ?: sortie?.groupe?.let { essayer(pannes) { pochettes.image("${adresses.pochettes}/release-group/$it/front-500") } }
-        return base.copy(
+        val fiche = base.copy(
             genre = surDeezer?.genre, pochette = pochette, paroles = essayer(pannes) { paroles(base, video.duree) },
             provisoire = base.album == null && pannes.get(),
         )
+        return Trouvaille(fiche, sure, pannes.get())
     }
 
     /** Un service absent ou une réponse inattendue ne doit jamais empêcher d'acquérir le morceau. */

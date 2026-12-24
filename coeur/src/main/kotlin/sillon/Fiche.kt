@@ -36,7 +36,13 @@ data class Fiche(
     private companion object { val INVITES = Regex("""\s+(feat\.?|ft\.?|featuring)\s+""", RegexOption.IGNORE_CASE) }
 }
 
-/** Cherche les métadonnées d'un morceau. Rend null si aucune correspondance n'est sûre. */
+/** [sure] : le son est reconnu, ou titre, artiste et durée concordent. [fiche] nulle : rien ne correspond. [panne] : un service manquait, chercher de nouveau. */
+data class Trouvaille(val fiche: Fiche?, val sure: Boolean, val panne: Boolean = false)
+
+/** Cherche les métadonnées d'un morceau. */
 fun interface ChercheurDeFiches {
-    fun chercher(video: Video, ecoute: Ecoute): Fiche?
+    /** Peut rendre une correspondance douteuse. */
+    fun examiner(video: Video, ecoute: Ecoute): Trouvaille?
+    /** Null si aucune correspondance n'est sûre. */
+    fun chercher(video: Video, ecoute: Ecoute): Fiche? = examiner(video, ecoute)?.takeIf { it.sure }?.fiche
 }

@@ -189,6 +189,54 @@ private class Restaurer : Commande("restaurer", "Remet une vidéo à la fin de s
     }
 }
 
+private class Exclure : Commande("exclure", "Ignore un dossier de la bibliothèque pendant les scans. Sans dossier : liste les exclus.") {
+    val dossier by argument(help = "Dossier de la bibliothèque").optional()
+    val reprendre by option("--reprendre", help = "Ne plus ignorer ce dossier").flag()
+    override fun executer() {
+        dossier?.let {
+            val racine = espace.bibliotheque ?: arreter("Choisis d'abord ton dossier de musique : sillon bibliotheque <dossier>")
+            val choisi = File(it).let { f -> if (f.isAbsolute) f else File(racine, it) }.normalize()
+            if (!choisi.startsWith(racine) || choisi == racine) arreter("$choisi n'est pas dans la bibliothèque.")
+            val chemin = choisi.relativeTo(racine).path
+            if (!reprendre && !choisi.isDirectory) arreter("$choisi est introuvable.")
+            espace.exclusions = if (reprendre) espace.exclusions - chemin else espace.exclusions + chemin
+        }
+        echo(espace.exclusions.joinToString("\n").ifEmpty { "Aucun dossier exclu." })
+    }
+}
+
+private class Scanner : Commande("scanner", "Cherche les métadonnées manquantes de la bibliothèque. Ne modifie aucun fichier.") {
+    override fun executer() {
+        val dossier = espace.bibliotheque ?: arreter("Choisis d'abord ton dossier de musique : sillon bibliotheque <dossier>")
+        if (!dossier.isDirectory) arreter("La bibliothèque $dossier est introuvable.")
+        val metadonnees = espace.metadonnees()
+        val propositions = espace.propositions()
+        val bilan = avecVerrou(espace.donnees) {
+            Scan(Bibliotheque(dossier), espace.exclusions, Ffmpeg(), metadonnees, propositions).lancer { fait, total, p ->
+                echo("[$fait/$total] ${p.fichier.relativeTo(dossier)} : ${p.note ?: p.changements.joinToString { it.champ.nom.lowercase() }.ifEmpty { "complet" }}")
+            }
+        }
+        val attente = propositions.enAttente().filter { it.fichier.startsWith(dossier) }
+        echo("${bilan.lus} lus, ${bilan.inchanges} inchangés. ${attente.count { it.sure }} propositions sûres, ${attente.count { !it.sure }} douteuses : sillon propositions")
+        metadonnees.avis.forEach { echo("Note : $it.") }
+    }
+}
+
+private class AfficherPropositions : Commande("propositions", "Montre l'avant et l'après de chaque proposition. [x] : coché d'avance.") {
+    override fun executer() {
+        val attente = espace.propositions().enAttente()
+        if (attente.isEmpty()) echo("Rien à proposer. Pour chercher : sillon scanner")
+        fun court(texte: String) = texte.lineSequence().first().let { if (it.length > 60 || '\n' in texte) it.take(60) + "…" else it }
+        attente.sortedBy { !it.sure }.forEach { p ->
+            echo("\n${if (p.sure) "Sûre" else "Douteuse"} : ${espace.bibliotheque?.let { p.fichier.relativeToOrSelf(it) } ?: p.fichier}")
+            p.changements.forEach { c ->
+                val apres = if (c.champ == Champ.POCHETTE) "image trouvée" else court(c.apres)
+                echo("  [${if (p.coche(c)) "x" else " "}] ${c.champ.nom} : ${c.avant?.let { "${court(it)} → " }.orEmpty()}$apres")
+            }
+        }
+    }
+}
+
 private class Interface : CliktCommand("interface") {
     override fun help(context: Context) = "Ouvre la fenêtre."
     override fun run() {
@@ -196,4 +244,4 @@ private class Interface : CliktCommand("interface") {
     }
 }
 
-fun main(args: Array<String>) = Sillon().subcommands(Connexion(), RelierAcoustId(), Playlists(), Activer(), Desactiver(), ChoisirBibliotheque(), Recolter(), AfficherHistorique(), Restaurer(), AfficherEtat(), Interface()).main(args)
+fun main(args: Array<String>) = Sillon().subcommands(Connexion(), RelierAcoustId(), Playlists(), Activer(), Desactiver(), ChoisirBibliotheque(), Recolter(), AfficherHistorique(), Restaurer(), Exclure(), Scanner(), AfficherPropositions(), AfficherEtat(), Interface()).main(args)

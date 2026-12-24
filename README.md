@@ -23,6 +23,9 @@ sillon acoustid                # reconnaissance au son, accord exigé dès le 1e
 sillon bibliotheque ~/Musique
 sillon playlists && sillon activer <id>
 sillon recolter
+sillon exclure <dossier>       # ignoré par le scan
+sillon scanner                 # ne modifie aucun fichier
+sillon propositions            # avant / après
 ```
 
 ## Android

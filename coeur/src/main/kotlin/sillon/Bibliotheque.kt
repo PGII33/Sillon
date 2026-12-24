@@ -8,20 +8,25 @@ private val AUDIO = setOf("opus", "m4a", "mp3", "ogg", "flac", "webm", "aac", "w
 
 /** Dossier de musique choisi par l'utilisateur. */
 class Bibliotheque(val dossier: File) {
+    /** Tous les morceaux, sauf ceux des dossiers exclus, donnés par leur chemin dans la bibliothèque. */
+    fun morceaux(exclusions: List<String> = emptyList()): List<File> {
+        val exclus = exclusions.map { File(dossier, it).normalize() }.toSet()
+        return dossier.walkTopDown().onEnter { it == dossier || !it.name.startsWith(".") && it !in exclus }
+            .filter { it.isFile && it.extension.lowercase() in AUDIO && !it.name.startsWith(".") }.sorted().toList()
+    }
+
     /** Un morceau existant qui ressemble à celui-ci, d'après les noms de fichiers. */
     fun ressemblance(m: TitreArtiste): File? = noms[comparable("${m.artiste} ${m.titre}")]
 
     private val noms: Map<String, File> by lazy {
         val index = HashMap<String, File>()
-        dossier.walkTopDown().onEnter { !it.name.startsWith(".") || it == dossier }
-            .filter { it.isFile && it.extension.lowercase() in AUDIO && !it.name.startsWith(".") }
-            .forEach { f ->
-                index.putIfAbsent(comparable(f.nameWithoutExtension), f)
-                index.putIfAbsent(comparable("${f.parentFile.name} ${f.nameWithoutExtension}"), f)
-                // « Artiste/Album/01 Titre »
-                val titre = f.nameWithoutExtension.replace(Regex("""^\d{1,3}[ ._-]+"""), "")
-                f.parentFile.parentFile?.let { artiste -> index.putIfAbsent(comparable("${artiste.name} $titre"), f) }
-            }
+        morceaux().forEach { f ->
+            index.putIfAbsent(comparable(f.nameWithoutExtension), f)
+            index.putIfAbsent(comparable("${f.parentFile.name} ${f.nameWithoutExtension}"), f)
+            // « Artiste/Album/01 Titre »
+            val titre = f.nameWithoutExtension.replace(Regex("""^\d{1,3}[ ._-]+"""), "")
+            f.parentFile.parentFile?.let { artiste -> index.putIfAbsent(comparable("${artiste.name} $titre"), f) }
+        }
         index
     }
 
