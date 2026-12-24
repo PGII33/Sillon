@@ -21,7 +21,6 @@ data class Adresses(
 class Metadonnees(
     private val cache: File,
     private val cles: ClesAcoustId?,
-    private val empreinte: CalculEmpreinte,
     private val adresses: Adresses = Adresses(),
     private val accelerer: Boolean = false,
 ) : ChercheurDeFiches {
@@ -41,10 +40,10 @@ class Metadonnees(
     private val pochettes = service("Cover Art Archive", 100)
     private val lrclib = service("LRCLIB", 100)
 
-    override fun chercher(video: Video, fichier: File): Fiche? {
+    override fun chercher(video: Video, ecoute: Ecoute): Fiche? {
         val correspondance = Correspondance(video)
         val pannes = AtomicBoolean()
-        val reconnus = essayer(pannes) { reconnaitre(fichier) }.orEmpty()
+        val reconnus = essayer(pannes) { reconnaitre(ecoute) }.orEmpty()
         val confirmes = reconnus.filter { correspondance.confirme(it.candidat) }
         // Le son dit autre chose que le titre : l'un des deux se trompe, on ne tranche pas.
         if (reconnus.isNotEmpty() && confirmes.isEmpty()) return null
@@ -104,17 +103,18 @@ class Metadonnees(
 
     // ---- AcoustID
 
-    private fun reconnaitre(fichier: File): List<Enregistrement> {
-        if (cles?.application == null) return emptyList()
-        val e = empreinte.calculer(fichier) ?: return emptyList<Enregistrement>().also { avis += "Empreinte sonore impossible : fpcalc est-il installé ?" }
+    private fun reconnaitre(ecoute: Ecoute): List<Enregistrement> {
+        val empreinte = ecoute.empreinte
+        val duree = ecoute.duree.toInt()
+        if (cles?.application == null || empreinte == null) return emptyList()
         val reponse = acoustId.json(
             "${adresses.acoustId}/lookup",
-            mapOf("duration" to e.duree.toString(), "fingerprint" to e.valeur, "meta" to "recordings releasegroups releases tracks compress"),
-            cle = "lookup sorties ${e.duree} ${e.valeur}",
+            mapOf("duration" to "$duree", "fingerprint" to empreinte, "meta" to "recordings releasegroups releases tracks compress"),
+            cle = "lookup sorties $duree $empreinte",
         ) ?: return emptyList()
         reponse.objet("error")?.let {
             avis += when (it.texte("code")) {
-                "21", "6" -> "AcoustID demande ton accord pour reconnaître les morceaux au son : sillon acoustid"
+                "21", "6" -> "AcoustID demande ton accord pour reconnaître les morceaux au son (Réglages, ou commande « sillon acoustid »)"
                 else -> "AcoustID a refusé la demande : ${it.texte("message")}"
             }
             return emptyList()

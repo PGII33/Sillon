@@ -1,6 +1,5 @@
 package sillon.bureau
 
-import androidx.compose.ui.window.singleWindowApplication
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.PrintMessage
@@ -17,39 +16,20 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.core.terminal
 import com.github.ajalt.mordant.terminal.YesNoPrompt
 import sillon.*
-import sillon.ui.App
 import java.io.File
 import java.io.IOException
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private fun dossierConfig() = File(
-    System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() } ?: "${System.getProperty("user.home")}/.config",
-    "sillon",
-)
+private fun dossier(variable: String, defaut: String) =
+    File(System.getenv(variable)?.takeIf { it.isNotBlank() } ?: "${System.getProperty("user.home")}/$defaut", "sillon")
 
-private fun dossierDonnees() = File(
-    System.getenv("XDG_DATA_HOME")?.takeIf { it.isNotBlank() } ?: "${System.getProperty("user.home")}/.local/share",
-    "sillon",
-)
+private val espace = Espace(config = dossier("XDG_CONFIG_HOME", ".config"), donnees = dossier("XDG_DATA_HOME", ".local/share"))
 
-private fun fichierBibliotheque() = File(dossierConfig(), "bibliotheque")
-
-private fun sources() = PlaylistsSources(File(dossierConfig(), "sources.tsv"))
-
-private fun connexion() = ConnexionGoogle(
-    ClientGoogle.lire(File(dossierConfig(), "client_secret.json")),
-    File(dossierConfig(), "jeton"),
-)
-
-private fun clesAcoustId() = ClesAcoustId(File(dossierConfig(), "acoustid_key"), File(dossierConfig(), "acoustid_utilisateur"))
-
-private fun ouvrir(url: String) {
+internal fun ouvrirNavigateur(url: String) {
     runCatching { ProcessBuilder("xdg-open", url).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }
         .getOrNull()
 }
-
-private fun youtube() = connexion().let { ApiYoutube(jeton = it::jeton) }
 
 /** Commande dont les erreurs prévues s'affichent en une phrase, sans trace. */
 private abstract class Commande(nom: String, private val aide: String) : CliktCommand(nom) {
@@ -76,14 +56,14 @@ private class Sillon : CliktCommand("sillon") {
 }
 
 private class AfficherEtat : Commande("etat", "Affiche les playlists sources activées.") {
-    override fun executer() = echo(resumer(sources().toutes()))
+    override fun executer() = echo(resumer(espace.sources.toutes()))
 }
 
 private class Connexion : Commande("connexion", "Connecte un compte Google par le navigateur.") {
     override fun executer() {
-        connexion().connecter { url ->
+        espace.connexion().connecter { url ->
             echo("Ouvre cette page si le navigateur ne s'ouvre pas :\n$url")
-            ouvrir(url)
+            ouvrirNavigateur(url)
         }
         echo("Compte Google connecté.")
     }
@@ -91,9 +71,9 @@ private class Connexion : Commande("connexion", "Connecte un compte Google par l
 
 private class RelierAcoustId : Commande("acoustid", "Autorise la reconnaissance des morceaux au son (compte AcoustID gratuit).") {
     override fun executer() {
-        val approuve = clesAcoustId().relier(appareil = "Sillon") { url, code ->
+        val approuve = espace.clesAcoustId.relier(appareil = "Sillon") { url, code ->
             echo("Approuve la demande sur cette page, code $code :\n$url")
-            ouvrir(url)
+            ouvrirNavigateur(url)
         }
         echo(if (approuve) "AcoustID est relié." else arreter("La demande n'a pas été approuvée."))
     }
@@ -101,8 +81,8 @@ private class RelierAcoustId : Commande("acoustid", "Autorise la reconnaissance 
 
 private class Playlists : Commande("playlists", "Liste tes playlists YouTube ; [x] marque les playlists sources.") {
     override fun executer() {
-        val actives = sources().toutes().map { it.id }.toSet()
-        val playlists = youtube().miennes()
+        val actives = espace.sources.toutes().map { it.id }.toSet()
+        val playlists = espace.youtube().miennes()
         if (playlists.isEmpty()) echo("Ce compte n'a aucune playlist.")
         playlists.forEach { echo("[${if (it.id in actives) "x" else " "}] ${it.id}  ${it.titre} (${it.taille})") }
     }
@@ -112,10 +92,10 @@ private class Activer : Commande("activer", "Désigne une playlist source, qui s
     val id by argument(help = "Identifiant donné par « sillon playlists »")
     val oui by option("--oui", help = "Ne pas demander de confirmation").flag()
     override fun executer() {
-        val playlist = youtube().miennes().find { it.id == id } ?: arreter("Aucune de tes playlists n'a l'identifiant $id.")
+        val playlist = espace.youtube().miennes().find { it.id == id } ?: arreter("Aucune de tes playlists n'a l'identifiant $id.")
         val question = "Chaque récolte retirera de « ${playlist.titre} » (${playlist.taille} vidéos) les morceaux acquis. Activer ?"
         if (!oui && YesNoPrompt(question, terminal, default = false).ask() != true) arreter("Rien n'a été changé.")
-        sources().activer(PlaylistSource(playlist.id, playlist.titre))
+        espace.sources.activer(PlaylistSource(playlist.id, playlist.titre))
         echo("« ${playlist.titre} » est une playlist source.")
     }
 }
@@ -123,8 +103,8 @@ private class Activer : Commande("activer", "Désigne une playlist source, qui s
 private class Desactiver : Commande("desactiver", "Retire une playlist des playlists sources, sans toucher à son contenu.") {
     val id by argument(help = "Identifiant donné par « sillon playlists »")
     override fun executer() {
-        if (sources().toutes().none { it.id == id }) arreter("$id n'est pas une playlist source.")
-        sources().desactiver(id)
+        if (espace.sources.toutes().none { it.id == id }) arreter("$id n'est pas une playlist source.")
+        espace.sources.desactiver(id)
         echo("Playlist désactivée.")
     }
 }
@@ -132,14 +112,8 @@ private class Desactiver : Commande("desactiver", "Retire une playlist des playl
 private class ChoisirBibliotheque : Commande("bibliotheque", "Affiche ou choisit le dossier de musique.") {
     val dossier by argument(help = "Dossier existant").optional()
     override fun executer() {
-        val fichier = fichierBibliotheque()
-        dossier?.let {
-            val choisi = File(it).absoluteFile.normalize()
-            if (!choisi.isDirectory || !choisi.canWrite()) arreter("$choisi n'est pas un dossier où écrire.")
-            fichier.parentFile.mkdirs()
-            fichier.writeText(choisi.path)
-        }
-        echo(if (fichier.exists()) fichier.readText() else "Aucune bibliothèque choisie.")
+        dossier?.let { if (!espace.choisirBibliotheque(File(it))) arreter("$it n'est pas un dossier où écrire.") }
+        echo(espace.bibliotheque?.path ?: "Aucune bibliothèque choisie.")
     }
 }
 
@@ -152,14 +126,16 @@ private class Recolter : Commande("recolter", "Télécharge les morceaux des pla
     val sansRetrait by option("--sans-retrait", help = "Ne rien retirer des playlists").flag()
 
     override fun executer() {
-        val dossier = fichierBibliotheque().takeIf { it.exists() }?.let { File(it.readText()) }
+        val dossier = espace.bibliotheque
             ?: arreter("Choisis d'abord ton dossier de musique : sillon bibliotheque <dossier>")
         if (!dossier.isDirectory) arreter("La bibliothèque $dossier est introuvable.")
-        val actives = sources().toutes()
+        val actives = espace.sources.toutes()
         if (actives.isEmpty()) arreter("Aucune playlist source. Vois « sillon playlists », puis « sillon activer ».")
-        val metadonnees = Metadonnees(File(dossierDonnees(), "cache"), clesAcoustId(), Fpcalc())
+        val metadonnees = espace.metadonnees()
+        val choix = espace.reglages
         val bilan = Recolte(
-            youtube(), YtDlp(), Ffmpeg(), Bibliotheque(dossier), dossierDonnees(), Options(mp3, paralleles, reessayer, retirer = !sansRetrait, lrc = lrc), metadonnees,
+            espace.youtube(), YtDlp(), Ffmpeg(), Bibliotheque(dossier), espace.donnees,
+            Options(mp3 || choix.mp3, paralleles, reessayer, retirer = !sansRetrait, lrc = lrc || choix.lrc), metadonnees,
         ).lancer(actives, ::demander) { titre, r ->
             when (r) {
                 is Resultat.Acquis -> echo("${if (r.aCompleter) "~" else "✓"} $titre → ${r.fichier.relativeTo(dossier)}")
@@ -194,7 +170,7 @@ private class Recolter : Commande("recolter", "Télécharge les morceaux des pla
 
 private class AfficherHistorique : Commande("historique", "Liste les entrées retirées des playlists sources.") {
     override fun executer() {
-        val retraits = historique(dossierDonnees()).tous()
+        val retraits = espace.historique().tous()
         if (retraits.isEmpty()) echo("Rien n'a encore été retiré.")
         val format = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(ZoneId.systemDefault())
         retraits.forEach {
@@ -207,7 +183,7 @@ private class AfficherHistorique : Commande("historique", "Liste les entrées re
 private class Restaurer : Commande("restaurer", "Remet une vidéo à la fin de sa playlist. Les récoltes suivantes l'y laisseront.") {
     val video by argument(help = "Identifiant donné par « sillon historique »")
     override fun executer() {
-        val remis = avecVerrou(dossierDonnees()) { historique(dossierDonnees()).remettre(video, youtube()) }
+        val remis = avecVerrou(espace.donnees) { espace.historique().remettre(video, espace.youtube()) }
         if (remis.isEmpty()) arreter("Aucun retrait à annuler pour $video.")
         remis.distinctBy { it.playlist.id }.forEach { echo("« ${it.titre} » est de retour dans « ${it.playlist.titre} ».") }
     }
@@ -216,8 +192,7 @@ private class Restaurer : Commande("restaurer", "Remet une vidéo à la fin de s
 private class Interface : CliktCommand("interface") {
     override fun help(context: Context) = "Ouvre la fenêtre."
     override fun run() {
-        val liste = sources().toutes()
-        singleWindowApplication(title = "Sillon") { App(liste) }
+        ouvrirFenetre(espace)
     }
 }
 

@@ -1,0 +1,78 @@
+package sillon
+
+import kotlinx.serialization.json.*
+import java.io.File
+
+/** Choix gardés d'une récolte à l'autre. [quotidienne] n'a d'effet que sur Android. */
+data class Reglages(val mp3: Boolean = false, val lrc: Boolean = false, val quotidienne: Boolean = false)
+
+/**
+ * Tout ce que Sillon garde sur un appareil. [config] : choix et secrets ; [donnees] : journal, historique, cache.
+ * [parDefaut] : bibliothèque proposée tant que l'utilisateur n'a rien choisi.
+ */
+class Espace(private val config: File, val donnees: File, private val parDefaut: File? = null) {
+    private val fichierClient = File(config, "client_secret.json")
+    private val fichierJeton = File(config, "jeton")
+    private val fichierCle = File(config, "acoustid_key")
+    private val fichierBibliotheque = File(config, "bibliotheque")
+    private val fichierReglages = File(config, "reglages.json")
+
+    val sources = PlaylistsSources(File(config, "sources.tsv"))
+    val clesAcoustId = ClesAcoustId(fichierCle, File(config, "acoustid_utilisateur"))
+    fun historique() = historique(donnees)
+    fun metadonnees() = Metadonnees(File(donnees, "cache"), clesAcoustId)
+
+    // ---- Google
+
+    val clientPresent: Boolean get() = fichierClient.exists()
+    val connecte: Boolean get() = clientPresent && fichierJeton.exists()
+
+    /** Garde le JSON téléchargé chez Google, après avoir vérifié que c'est le bon. */
+    fun importerClient(json: String) {
+        val essai = File.createTempFile("client", ".json", config.apply { mkdirs() })
+        try {
+            essai.writeText(json)
+            try { ClientGoogle.lire(essai) } catch (_: Exception) {
+                throw ConnexionRequise("Ce fichier n'est pas un client Google de type « Application de bureau »")
+            }
+        } finally { essai.delete() }
+        ecrirePrive(fichierClient, json)
+        // Le jeton appartient à l'ancien client.
+        fichierJeton.delete()
+        connexion = null
+    }
+
+    private var connexion: ConnexionGoogle? = null
+    @Synchronized fun connexion() = connexion ?: ConnexionGoogle(ClientGoogle.lire(fichierClient), fichierJeton).also { connexion = it }
+    fun youtube(): PlaylistsYoutube = connexion().let { ApiYoutube(jeton = it::jeton) }
+
+    // ---- AcoustID
+
+    fun choisirCleAcoustId(cle: String) = ecrirePrive(fichierCle, cle.trim())
+
+    // ---- Bibliothèque
+
+    val bibliotheque: File? get() = fichierBibliotheque.takeIf { it.exists() }?.let { File(it.readText().trim()) } ?: parDefaut
+
+    /** Rend faux si [dossier] n'est pas un dossier où écrire. */
+    fun choisirBibliotheque(dossier: File): Boolean {
+        val choisi = dossier.absoluteFile.normalize()
+        if (!choisi.isDirectory || !choisi.canWrite()) return false
+        config.mkdirs()
+        fichierBibliotheque.writeText(choisi.path)
+        return true
+    }
+
+    // ---- Réglages
+
+    var reglages: Reglages
+        get() {
+            val json = runCatching { Json.parseToJsonElement(fichierReglages.readText()).jsonObject }.getOrNull() ?: return Reglages()
+            fun vrai(cle: String) = json.texte(cle) == "true"
+            return Reglages(vrai("mp3"), vrai("lrc"), vrai("quotidienne"))
+        }
+        set(r) {
+            config.mkdirs()
+            fichierReglages.writeText(buildJsonObject { put("mp3", r.mp3); put("lrc", r.lrc); put("quotidienne", r.quotidienne) }.toString())
+        }
+}

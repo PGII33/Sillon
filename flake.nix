@@ -47,7 +47,7 @@
     in
     {
       devShells.${system}.default = pkgs.mkShell {
-        packages = [ pkgs.jdk21 pkgs.gradle_9 android.androidsdk emulateur pkgs.ffmpeg pkgs.yt-dlp pkgs.deno pkgs.chromaprint ];
+        packages = [ pkgs.jdk21 pkgs.gradle_9 android.androidsdk emulateur pkgs.ffmpeg pkgs.yt-dlp pkgs.deno ];
         LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath libsFenetre;
         ANDROID_HOME = sdk;
         ANDROID_SDK_ROOT = sdk;

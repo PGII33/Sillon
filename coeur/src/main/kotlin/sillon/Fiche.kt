@@ -38,5 +38,5 @@ data class Fiche(
 
 /** Cherche les métadonnées d'un morceau. Rend null si aucune correspondance n'est sûre. */
 fun interface ChercheurDeFiches {
-    fun chercher(video: Video, fichier: java.io.File): Fiche?
+    fun chercher(video: Video, ecoute: Ecoute): Fiche?
 }

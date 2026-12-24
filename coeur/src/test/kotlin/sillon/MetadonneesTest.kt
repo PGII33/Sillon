@@ -36,11 +36,12 @@ class MetadonneesTest {
     private val adresse: String get() = serveur.url
     @AfterTest fun nettoyer() { serveur.close(); racine.deleteRecursively() }
 
-    private fun chercheur(empreinte: Empreinte? = Empreinte(178, "AQ")) = Metadonnees(
-        File(racine, "cache"), cles, { empreinte },
+    private val ecoute = Ecoute(178.4, "AQ")
+    private fun chercheur() = Metadonnees(
+        File(racine, "cache"), cles,
         Adresses("$adresse/son", "$adresse/mb", "$adresse/deezer", "$adresse/caa", "$adresse/paroles"), accelerer = true,
     )
-    private fun chercher(v: Video = video) = chercheur().chercher(v, File("inutile"))
+    private fun chercher(v: Video = video) = chercheur().chercher(v, ecoute)
 
     private fun reconnu(titre: String, artiste: String, vararg groupes: String, score: Double = 0.99) {
         son = """{"status":"ok","results":[{"score":$score,"recordings":[{"id":"R1","title":"$titre","duration":178,
@@ -112,7 +113,7 @@ class MetadonneesTest {
         assertEquals("Jeune Intermittent", chercher()!!.album)
         assertNull(chercher(video.copy(duree = 300)))
         enregistrements = enregistrement(sortie("X", "Album", "2020"), titre = "Contentement")
-        assertNull(Metadonnees(File(racine, "cache2"), cles, { null }, Adresses("$adresse/son", "$adresse/mb", "$adresse/deezer", "$adresse/caa", "$adresse/paroles"), true).chercher(video, File("x")))
+        assertNull(Metadonnees(File(racine, "cache2"), cles, Adresses("$adresse/son", "$adresse/mb", "$adresse/deezer", "$adresse/caa", "$adresse/paroles"), true).chercher(video, Ecoute(178.0, null)))
     }
 
     @Test fun `un score faible ne reconnaît rien`() {
@@ -135,7 +136,7 @@ class MetadonneesTest {
         assertFalse(chercher()!!.provisoire, "sans album, mais tous les services ont répondu")
         File(racine, "cache").deleteRecursively(); enPanne = setOf("son", "mb", "deezer", "paroles", "caa")
         val m = chercheur()
-        repeat(4) { assertNull(m.chercher(video, File("x"))) }
+        repeat(4) { assertNull(m.chercher(video, ecoute)) }
         assertContains(m.avis.toString(), "MusicBrainz")
         assertTrue(demandes.count { it.startsWith("/mb") } <= 12, "un service en panne n'est plus sollicité")
     }
@@ -154,7 +155,7 @@ class MetadonneesTest {
         son = """{"status":"error","error":{"code":21,"message":"user key required"}}"""
         enregistrements = enregistrement(sortie("A", "Album", "2020"))
         val m = chercheur()
-        assertEquals("A", m.chercher(video, File("x"))!!.album)
+        assertEquals("A", m.chercher(video, ecoute)!!.album)
         assertContains(m.avis.single(), "sillon acoustid")
     }
 

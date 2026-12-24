@@ -5,7 +5,7 @@ Application Android et NixOS qui :
 1. **récolte** les musiques déposées dans des playlists YouTube, puis retire chaque morceau de la playlist une fois le fichier vérifié et rangé ;
 2. **scanne** une bibliothèque musicale et propose des métadonnées de remplacement (titre, artiste, album, année, piste, genre, pochette, paroles).
 
-État : la récolte fonctionne sur PC par la commande. Interface, Android et scan de la bibliothèque à venir.
+État : la récolte fonctionne sur Android et sur PC (fenêtre et commande). Scan de la bibliothèque et paquet NixOS à venir.
 
 ```sh
 nix develop
@@ -13,7 +13,9 @@ nix develop
 ./gradlew :android:assembleDebug
 ```
 
-Identifiants à placer dans `~/.config/sillon/` : `client_secret.json` (client OAuth « Application de bureau » de Google) et `acoustid_key` (clé d'application AcoustID).
+## PC
+
+`sillon interface` ouvre la fenêtre. Identifiants à importer dans l'appli, ou à placer dans `~/.config/sillon/` : `client_secret.json` (client OAuth « Application de bureau » de Google) et `acoustid_key` (clé d'application AcoustID).
 
 ```sh
 sillon connexion               # compte Google
@@ -22,6 +24,12 @@ sillon bibliotheque ~/Musique
 sillon playlists && sillon activer <id>
 sillon recolter
 ```
+
+## Android
+
+Android 10 ou plus récent. `./gradlew :android:assembleDebug` produit `android/build/outputs/apk/debug/android-arm64-v8a-debug.apk`, à installer sur le téléphone. L'écran Récolte guide la première utilisation : le même `client_secret.json` que sur PC, la connexion Google, l'accès aux fichiers et le choix des playlists. La clé AcoustID s'ajoute dans les Réglages.
+
+## Projet
 
 - Vocabulaire : [GLOSSARY.md](GLOSSARY.md)
 - Décisions : [docs/adr](docs/adr)
