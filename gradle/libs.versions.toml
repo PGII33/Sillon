@@ -4,6 +4,7 @@ agp = "9.5.3"
 compose = "1.13.0"
 activity = "1.13.1"
 clikt = "5.2.1"
+serialization = "1.13.0"
 
 [libraries]
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose" }
@@ -11,6 +12,7 @@ compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", v
 compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "compose" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
+serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
