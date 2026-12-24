@@ -1,0 +1,187 @@
+package sillon
+
+import java.io.File
+import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.channels.OverlappingFileLockException
+import java.nio.file.StandardOpenOption.*
+import java.util.concurrent.*
+import kotlin.math.abs
+
+/** Ce que l'utilisateur doit trancher avant un téléchargement. */
+sealed interface Question {
+    val video: Video
+    data class TropLongue(override val video: Video) : Question
+    data class Ressemble(override val video: Video, val existant: File) : Question
+}
+
+sealed interface Resultat {
+    data class Acquis(val fichier: File) : Resultat
+    data class DejaAcquis(val fichier: File) : Resultat
+    /** L'utilisateur a refusé, pour cette fois. */
+    data object Ecarte : Resultat
+    data class Echec(val raison: String, val definitif: Boolean) : Resultat
+}
+
+data class Options(
+    val mp3: Boolean = false,
+    val paralleles: Int = 3,
+    /** Retenter aussi les échecs définitifs des récoltes passées. */
+    val toutReessayer: Boolean = false,
+    val dureeMaxSansDemander: Int = 15 * 60,
+    val attentesMs: List<Long> = listOf(5_000, 30_000),
+)
+
+class RecolteEnCours : Exception("Une récolte est déjà en cours")
+
+/**
+ * Transforme les entrées des playlists sources en morceaux de la bibliothèque.
+ * [donnees] garde le journal et les fichiers en cours ; il survit à une interruption.
+ */
+class Recolte(
+    private val youtube: PlaylistsYoutube,
+    private val telechargeur: Telechargeur,
+    private val audio: OutilsAudio,
+    private val bibliotheque: Bibliotheque,
+    private val donnees: File,
+    private val options: Options = Options(),
+) {
+    private val attente = File(donnees, "attente")
+    private val reservees = HashSet<String>()
+
+    /** [demander] rend vrai pour télécharger quand même. [suivi] peut venir de plusieurs fils à la fois. */
+    fun lancer(
+        sources: List<PlaylistSource>,
+        demander: (Question) -> Boolean,
+        suivi: (titre: String, Resultat) -> Unit,
+    ): Map<String, Resultat> {
+        attente.mkdirs()
+        FileChannel.open(File(donnees, "verrou").toPath(), CREATE, WRITE).use { canal ->
+            val verrou = try { canal.tryLock() } catch (_: OverlappingFileLockException) { null }
+            (verrou ?: throw RecolteEnCours()).use { return recolter(sources, demander, suivi) }
+        }
+    }
+
+    private fun recolter(
+        sources: List<PlaylistSource>, demander: (Question) -> Boolean, suivi: (String, Resultat) -> Unit,
+    ): Map<String, Resultat> {
+        val journal = Journal(File(donnees, "journal.jsonl"))
+        val resultats = ConcurrentHashMap<String, Resultat>()
+        val titres = LinkedHashMap<String, String>()
+        sources.forEach { s -> youtube.entrees(s.id).forEach { titres.putIfAbsent(it.video, it.titre) } }
+
+        fun conclure(video: String, r: Resultat) {
+            when (r) {
+                is Resultat.Acquis -> journal.noter(Avancement(video, Etat.ACQUIS, fichier = r.fichier.path))
+                is Resultat.Echec -> journal.noter(Avancement(video, if (r.definitif) Etat.ECHEC_DEFINITIF else Etat.ECHEC, raison = r.raison))
+                else -> {}
+            }
+            resultats[video] = r
+            suivi(titres.getValue(video), r)
+        }
+
+        // 1. Ce que les récoltes passées ont déjà réglé.
+        val nouvelles = titres.keys.filter { video ->
+            val passe = journal[video] ?: return@filter true
+            val fichier = passe.fichier?.let(::File)
+            when {
+                // Coupure entre la mise en place du fichier et sa note : le fichier est bon.
+                passe.etat == Etat.RANGEMENT && fichier!!.exists() -> conclure(video, Resultat.Acquis(fichier))
+                passe.etat == Etat.ACQUIS && fichier!!.exists() -> conclure(video, Resultat.DejaAcquis(fichier))
+                passe.etat == Etat.ECHEC_DEFINITIF && !options.toutReessayer ->
+                    conclure(video, Resultat.Echec(passe.raison.orEmpty(), definitif = true))
+                else -> return@filter true
+            }
+            false
+        }
+
+        // 2. Les vidéos que YouTube ne montre plus, puis les questions, toutes posées avant de commencer.
+        val details = youtube.details(nouvelles)
+        val aFaire = nouvelles.mapNotNull { id ->
+            val video = details[id]
+            if (video == null) conclure(id, Resultat.Echec("Vidéo privée ou supprimée", definitif = true))
+            video
+        }.filter { video ->
+            val questions = listOfNotNull(
+                Question.TropLongue(video).takeIf { video.duree > options.dureeMaxSansDemander },
+                bibliotheque.ressemblance(deduire(video.titre, video.chaine))?.let { Question.Ressemble(video, it) },
+            )
+            questions.all(demander).also { if (!it) conclure(video.id, Resultat.Ecarte) }
+        }
+
+        // 3. Téléchargements, puis nouvelles tentatives espacées pour ce qui peut encore réussir.
+        val parId = aFaire.associateBy { it.id }
+        var restantes = aFaire.map { it.id }.filterNot { id ->
+            // Fichier complet laissé par une récolte interrompue.
+            val laisse = attente.listFiles()?.find { it.nameWithoutExtension == id && it.extension in setOf("opus", "m4a", "mp3") }
+            laisse != null && (laisse.extension == "mp3") == options.mp3 &&
+                (acquerir(parId.getValue(id), laisse, journal) as? Resultat.Acquis)?.let { conclure(id, it) } != null
+        }
+        for (essai in 0..options.attentesMs.size) {
+            if (restantes.isEmpty()) break
+            if (essai > 0) Thread.sleep(options.attentesMs[essai - 1])
+            val dernier = essai == options.attentesMs.size
+            val rates = telechargerTout(restantes, complet = essai > 0) { id, r ->
+                val resultat = when (r) {
+                    is Telechargement.Recu -> acquerir(parId.getValue(id), r.fichier, journal)
+                    is Telechargement.Rate -> Resultat.Echec(r.raison, r.definitif)
+                }
+                // Un échec de la méthode rapide n'est jamais définitif sans l'avis de la méthode complète.
+                val fini = resultat is Resultat.Acquis || dernier || (essai > 0 && (resultat as Resultat.Echec).definitif)
+                if (fini) conclure(id, resultat)
+                fini
+            }
+            restantes = rates
+        }
+        attente.listFiles()?.filter { f -> resultats[f.name.substringBefore('.')] is Resultat.Acquis }?.forEach { it.delete() }
+        return titres.keys.associateWith { resultats.getValue(it) }
+    }
+
+    /** Rend les vidéos à réessayer. Petits lots : peu de démarrages de yt-dlp, et des fils toujours occupés. */
+    private fun telechargerTout(videos: List<String>, complet: Boolean, traiter: (String, Telechargement) -> Boolean): List<String> {
+        val fils = Executors.newFixedThreadPool(options.paralleles)
+        val aRefaire = ConcurrentLinkedQueue<String>()
+        try {
+            val taille = (videos.size / options.paralleles).coerceIn(1, 5)
+            val lots = videos.chunked(taille).map { lot ->
+                fils.submit {
+                    telechargeur.telecharger(lot, attente, options.mp3, complet) { id, r -> if (!traiter(id, r)) aRefaire += id }
+                }
+            }
+            lots.forEach { try { it.get() } catch (e: ExecutionException) { throw e.cause ?: e } }
+        } finally {
+            fils.shutdownNow()
+            fils.awaitTermination(10, TimeUnit.SECONDS)
+        }
+        return videos.filter { it in aRefaire }
+    }
+
+    /** Vérifie, tague et range. Rien n'entre dans la bibliothèque avant d'être vérifié. */
+    private fun acquerir(video: Video, fichier: File, journal: Journal): Resultat {
+        val duree = audio.dureeDecodee(fichier)
+        if (duree == null || abs(duree - video.duree) > maxOf(3.0, video.duree * 0.02)) {
+            fichier.delete()
+            return Resultat.Echec(
+                if (duree == null) "Fichier audio illisible" else "Fichier incomplet : ${duree.toInt()} s au lieu de ${video.duree} s", definitif = false,
+            )
+        }
+        val morceau = deduire(video.titre, video.chaine)
+        val tague = File(attente, "${video.id}.tags.${fichier.extension}")
+        var place: File? = null
+        return try {
+            audio.copierAvecTags(
+                fichier, tague,
+                mapOf("title" to morceau.titre, "artist" to morceau.artiste, "comment" to "https://youtu.be/${video.id}"),
+            )
+            place = synchronized(reservees) { bibliotheque.place(morceau, fichier.extension, reservees).also { reservees += it.path } }
+            journal.noter(Avancement(video.id, Etat.RANGEMENT, fichier = place.path))
+            bibliotheque.ranger(tague, place)
+            Resultat.Acquis(place)
+        } catch (e: IOException) {
+            Resultat.Echec("Rangement impossible : ${e.message}", definitif = false)
+        } finally {
+            tague.delete()
+            place?.let { synchronized(reservees) { reservees -= it.path } }
+        }
+    }
+}

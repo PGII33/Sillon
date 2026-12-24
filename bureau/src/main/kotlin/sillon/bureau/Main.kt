@@ -6,7 +6,12 @@ import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.core.main
 import com.github.ajalt.clikt.core.subcommands
+import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.arguments.optional
+import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.types.int
+import com.github.ajalt.clikt.parameters.types.restrictTo
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.core.terminal
@@ -20,6 +25,13 @@ private fun dossierConfig() = File(
     System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() } ?: "${System.getProperty("user.home")}/.config",
     "sillon",
 )
+
+private fun dossierDonnees() = File(
+    System.getenv("XDG_DATA_HOME")?.takeIf { it.isNotBlank() } ?: "${System.getProperty("user.home")}/.local/share",
+    "sillon",
+)
+
+private fun fichierBibliotheque() = File(dossierConfig(), "bibliotheque")
 
 private fun sources() = PlaylistsSources(File(dossierConfig(), "sources.tsv"))
 
@@ -40,6 +52,8 @@ private abstract class Commande(nom: String, private val aide: String) : CliktCo
         arreter("${e.message}.\nPour te connecter : sillon connexion")
     } catch (e: ErreurYoutube) {
         arreter("${e.message}.")
+    } catch (e: RecolteEnCours) {
+        arreter("${e.message}.")
     } catch (e: IOException) {
         arreter("Réseau ou fichier inaccessible : ${e.message ?: e.javaClass.simpleName}")
     }
@@ -52,7 +66,7 @@ private class Sillon : CliktCommand("sillon") {
     override fun run() = Unit
 }
 
-private class Etat : Commande("etat", "Affiche les playlists sources activées.") {
+private class AfficherEtat : Commande("etat", "Affiche les playlists sources activées.") {
     override fun executer() = echo(resumer(sources().toutes()))
 }
 
@@ -98,6 +112,59 @@ private class Desactiver : Commande("desactiver", "Retire une playlist des playl
     }
 }
 
+private class ChoisirBibliotheque : Commande("bibliotheque", "Affiche ou choisit le dossier de musique.") {
+    val dossier by argument(help = "Dossier existant").optional()
+    override fun executer() {
+        val fichier = fichierBibliotheque()
+        dossier?.let {
+            val choisi = File(it).absoluteFile.normalize()
+            if (!choisi.isDirectory || !choisi.canWrite()) arreter("$choisi n'est pas un dossier où écrire.")
+            fichier.parentFile.mkdirs()
+            fichier.writeText(choisi.path)
+        }
+        echo(if (fichier.exists()) fichier.readText() else "Aucune bibliothèque choisie.")
+    }
+}
+
+private class Recolter : Commande("recolter", "Télécharge les morceaux des playlists sources. Ne retire encore rien des playlists.") {
+    val mp3 by option("--mp3", help = "Convertir en MP3 au lieu de garder le format d'origine").flag()
+    val paralleles by option("--paralleles", help = "Téléchargements à la fois (3 par défaut)").int().restrictTo(1..8).default(3)
+    val reessayer by option("--tout-reessayer", help = "Retenter aussi les vidéos notées indisponibles").flag()
+    val oui by option("--oui", help = "Tout télécharger sans poser de question").flag()
+
+    override fun executer() {
+        val dossier = fichierBibliotheque().takeIf { it.exists() }?.let { File(it.readText()) }
+            ?: arreter("Choisis d'abord ton dossier de musique : sillon bibliotheque <dossier>")
+        if (!dossier.isDirectory) arreter("La bibliothèque $dossier est introuvable.")
+        val actives = sources().toutes()
+        if (actives.isEmpty()) arreter("Aucune playlist source. Vois « sillon playlists », puis « sillon activer ».")
+        val resultats = Recolte(
+            youtube(), YtDlp(), Ffmpeg(), Bibliotheque(dossier), dossierDonnees(), Options(mp3, paralleles, reessayer),
+        ).lancer(actives, ::demander) { titre, r ->
+            when (r) {
+                is Resultat.Acquis -> echo("✓ $titre → ${r.fichier.relativeTo(dossier)}")
+                is Resultat.DejaAcquis -> {}
+                Resultat.Ecarte -> echo("- $titre : écarté")
+                is Resultat.Echec -> echo("✗ $titre : ${r.raison}")
+            }
+        }.values
+        val echecs = resultats.count { it is Resultat.Echec }
+        echo(
+            "${resultats.count { it is Resultat.Acquis }} acquis, ${resultats.count { it is Resultat.DejaAcquis }} déjà là, " +
+                "${resultats.count { it is Resultat.Ecarte }} écartés, $echecs en échec.",
+        )
+        if (echecs > 0) throw ProgramResult(2)
+    }
+
+    private fun demander(q: Question): Boolean = oui || YesNoPrompt(
+        when (q) {
+            is Question.TropLongue -> "« ${q.video.titre} » dure ${q.video.duree / 60} minutes. Télécharger ?"
+            is Question.Ressemble -> "« ${q.video.titre} » ressemble à ${q.existant.name}, déjà dans la bibliothèque. Télécharger quand même ?"
+        },
+        terminal, default = false,
+    ).ask() == true
+}
+
 private class Interface : CliktCommand("interface") {
     override fun help(context: Context) = "Ouvre la fenêtre."
     override fun run() {
@@ -106,4 +173,4 @@ private class Interface : CliktCommand("interface") {
     }
 }
 
-fun main(args: Array<String>) = Sillon().subcommands(Connexion(), Playlists(), Activer(), Desactiver(), Etat(), Interface()).main(args)
+fun main(args: Array<String>) = Sillon().subcommands(Connexion(), Playlists(), Activer(), Desactiver(), ChoisirBibliotheque(), Recolter(), AfficherEtat(), Interface()).main(args)
