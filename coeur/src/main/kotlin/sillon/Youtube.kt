@@ -1,6 +1,7 @@
 package sillon
 
 import kotlinx.serialization.json.*
+import java.time.Duration
 
 /** Refus ou panne de YouTube. Le message est affichable tel quel. */
 open class ErreurYoutube(message: String) : Exception(message)
@@ -13,10 +14,15 @@ data class Playlist(val id: String, val titre: String, val taille: Int)
 /** Présence d'une vidéo dans une playlist source. [id] désigne cette présence, pas la vidéo. */
 data class Entree(val id: String, val video: String, val titre: String)
 
+/** [duree] en secondes. */
+data class Video(val id: String, val titre: String, val chaine: String, val duree: Int)
+
 /** Ce que le cœur attend de YouTube. */
 interface PlaylistsYoutube {
     fun miennes(): List<Playlist>
     fun entrees(playlist: String): List<Entree>
+    /** Les vidéos visibles parmi [videos] ; celles qui manquent sont privées ou supprimées. */
+    fun details(videos: List<String>): Map<String, Video>
 }
 
 class ApiYoutube(
@@ -35,6 +41,18 @@ class ApiYoutube(
         pages("playlistItems", mapOf("part" to "snippet,contentDetails", "playlistId" to playlist)) {
             Entree(it.texte("id")!!, it.objet("contentDetails")!!.texte("videoId")!!, it.objet("snippet")?.texte("title").orEmpty())
         }
+
+    override fun details(videos: List<String>) = videos.chunked(50).flatMap { lot ->
+        pages("videos", mapOf("part" to "snippet,contentDetails", "id" to lot.joinToString(","))) {
+            val infos = it.objet("snippet")
+            Video(
+                it.texte("id")!!,
+                infos?.texte("title").orEmpty(),
+                infos?.texte("channelTitle").orEmpty(),
+                it.objet("contentDetails")?.texte("duration")?.let { d -> Duration.parse(d).seconds.toInt() } ?: 0,
+            )
+        }
+    }.associateBy { it.id }
 
     /** L'API rend 50 éléments au plus : on suit les pages jusqu'à la dernière. */
     private fun <T> pages(ressource: String, parametres: Map<String, String>, lire: (JsonObject) -> T): List<T> = buildList {
