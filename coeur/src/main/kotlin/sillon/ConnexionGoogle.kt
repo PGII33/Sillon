@@ -85,8 +85,10 @@ class ConnexionGoogle(private val client: ClientGoogle, private val fichierJeton
                 "refresh_token" to fichierJeton.readText().trim(), "grant_type" to "refresh_token",
             ),
         )
-        if (reponse.code == 400 && motif(reponse) == "invalid_grant")
+        if (reponse.code == 400 && motif(reponse) == "invalid_grant") {
+            fichierJeton.delete()
             throw ConnexionRequise("La connexion Google a expiré ou a été retirée")
+        }
         if (reponse.code != 200) throw ErreurYoutube("Google ne répond pas correctement (${motif(reponse)})")
         garder(reponse.json)
         return acces!!
@@ -102,7 +104,9 @@ class ConnexionGoogle(private val client: ClientGoogle, private val fichierJeton
         while (true) {
             val reste = limite - System.currentTimeMillis()
             if (reste <= 0) throw ConnexionRequise("Connexion abandonnée : pas de réponse du navigateur")
-            serveur.soTimeout = reste.toInt()
+            // Attente courte, pour pouvoir abandonner en interrompant le fil.
+            if (Thread.interrupted()) throw InterruptedException()
+            serveur.soTimeout = minOf(reste, 500).toInt()
             val prise = try { serveur.accept() } catch (_: SocketTimeoutException) { continue }
             prise.use {
                 it.soTimeout = 5_000
@@ -115,11 +119,11 @@ class ConnexionGoogle(private val client: ClientGoogle, private val fichierJeton
                 val valide = parametres["state"] == etat
                 val code = parametres["code"].takeIf { valide }
                 val texte = when {
-                    code != null -> "Sillon est connecté. Tu peux fermer cet onglet."
+                    code != null -> "Sillon est connecté. Tu peux fermer cet onglet et revenir dans Sillon."
                     valide -> "Connexion refusée. Tu peux fermer cet onglet."
                     else -> "Page inconnue."
                 }
-                val corps = "<!doctype html><meta charset=utf-8><title>Sillon</title><p>$texte".toByteArray()
+                val corps = "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>Sillon</title><p>$texte".toByteArray()
                 it.getOutputStream().run {
                     write("HTTP/1.1 ${if (valide) "200 OK" else "404 Not Found"}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${corps.size}\r\nConnection: close\r\n\r\n".toByteArray())
                     write(corps)

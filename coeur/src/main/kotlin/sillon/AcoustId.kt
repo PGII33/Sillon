@@ -4,26 +4,6 @@ import kotlinx.serialization.json.*
 import java.io.File
 import java.io.IOException
 
-/** Empreinte sonore d'un morceau. [duree] en secondes. */
-data class Empreinte(val duree: Int, val valeur: String)
-
-fun interface CalculEmpreinte {
-    /** Null si l'empreinte ne peut pas être calculée. */
-    fun calculer(fichier: File): Empreinte?
-}
-
-/** Empreinte par le programme `fpcalc` de Chromaprint. */
-class Fpcalc(private val commande: List<String> = listOf("fpcalc")) : CalculEmpreinte {
-    override fun calculer(fichier: File): Empreinte? = try {
-        val sortie = StringBuilder()
-        val code = suivreProcessus(ProcessBuilder(commande + listOf("-json", fichier.path)).start()) { sortie.append(it) }
-        if (code != 0) null
-        else Json.parseToJsonElement(sortie.toString()).jsonObject.let {
-            Empreinte(it["duration"]!!.jsonPrimitive.double.toInt(), it.texte("fingerprint")!!)
-        }
-    } catch (_: IOException) { null }
-}
-
 /**
  * Clés AcoustID : celle de l'application, et celle de l'utilisateur, exigée à partir du 1er janvier 2027.
  * La seconde s'obtient par un lien que l'utilisateur approuve.

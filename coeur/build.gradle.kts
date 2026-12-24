@@ -5,6 +5,7 @@ kotlin { compilerOptions.jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.J
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 
 dependencies {
+    api(libs.coroutines.core)
     implementation(libs.serialization.json)
     testImplementation(kotlin("test"))
 }

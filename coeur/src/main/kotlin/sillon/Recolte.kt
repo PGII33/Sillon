@@ -70,21 +70,26 @@ class Recolte(
     private val attente = File(donnees, "attente")
     private val reservees = HashSet<String>()
 
-    /** [demander] rend vrai pour télécharger quand même. [suivi] peut venir de plusieurs fils à la fois. */
+    /**
+     * [demander] rend vrai pour télécharger quand même. [suivi] peut venir de plusieurs fils à la fois.
+     * [annoncer] reçoit le nombre de vidéos dès qu'il est connu.
+     * Interrompre le fil appelant arrête la récolte et ses programmes ; la suivante reprendra la suite.
+     */
     fun lancer(
         sources: List<PlaylistSource>,
         demander: (Question) -> Boolean,
+        annoncer: (Int) -> Unit = {},
         suivi: (titre: String, Resultat) -> Unit,
     ): Bilan = avecVerrou(donnees) {
         attente.mkdirs()
         val historique = historique(donnees)
         val retraits = Retraits(youtube, historique)
-        val resultats = retraits.use { recolter(sources, demander, suivi, historique, retraits) }
+        val resultats = retraits.use { recolter(sources, demander, annoncer, suivi, historique, retraits) }
         Bilan(resultats, retraits.bilan())
     }
 
     private fun recolter(
-        sources: List<PlaylistSource>, demander: (Question) -> Boolean, suivi: (String, Resultat) -> Unit,
+        sources: List<PlaylistSource>, demander: (Question) -> Boolean, annoncer: (Int) -> Unit, suivi: (String, Resultat) -> Unit,
         historique: Historique, retraits: Retraits,
     ): Map<String, Resultat> {
         val journal = Journal(File(donnees, "journal.jsonl"))
@@ -92,6 +97,7 @@ class Recolte(
         val titres = LinkedHashMap<String, String>()
         val entrees = sources.associateWith { youtube.entrees(it.id) }
         entrees.values.flatten().forEach { titres.putIfAbsent(it.video, it.titre) }
+        annoncer(titres.size)
 
         // Coupure entre un retrait et sa note : l'entrée n'est plus dans la playlist, donc il a eu lieu.
         val presentes = entrees.values.flatten().map { it.id }.toSet()
@@ -188,7 +194,7 @@ class Recolte(
 
     /** Rend les vidéos à réessayer. Petits lots : peu de démarrages de yt-dlp, et des fils toujours occupés. */
     private fun telechargerTout(videos: List<String>, complets: Set<String>, traiter: (String, Telechargement) -> Boolean): List<String> {
-        val fils = Executors.newFixedThreadPool(options.paralleles)
+        val fils = Executors.newFixedThreadPool(options.paralleles, ::FilArretable)
         val aRefaire = ConcurrentLinkedQueue<String>()
         try {
             val taille = (videos.size / options.paralleles).coerceIn(1, 5)
@@ -207,14 +213,15 @@ class Recolte(
 
     /** Vérifie, tague et range. Rien n'entre dans la bibliothèque avant d'être vérifié. */
     private fun acquerir(video: Video, fichier: File, journal: Journal): Resultat {
-        val duree = audio.dureeDecodee(fichier)
+        val ecoute = audio.ecouter(fichier)
+        val duree = ecoute?.duree
         if (duree == null || abs(duree - video.duree) > maxOf(3.0, video.duree * 0.02)) {
             fichier.delete()
             return Resultat.Echec(
                 if (duree == null) "Fichier audio illisible" else "Fichier incomplet : ${duree.toInt()} s au lieu de ${video.duree} s", definitif = false,
             )
         }
-        val trouvee = fiches.chercher(video, fichier)
+        val trouvee = fiches.chercher(video, ecoute)
         val aCompleter = trouvee?.provisoire ?: true
         val fiche = (trouvee ?: deduire(video.titre, video.chaine).let { Fiche(it.titre, it.artiste) })
             .copy(commentaire = "https://youtu.be/${video.id}")

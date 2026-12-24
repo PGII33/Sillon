@@ -72,13 +72,15 @@ class ConnexionGoogleTest {
     }
 
     @Test fun `une connexion expirée demande de se reconnecter, une panne non`() {
-        var reponse = 400 to """{"error":"invalid_grant"}"""
+        var reponse = 503 to "panne"
         FauxServeur { _, _, _ -> reponse }.use { serveur ->
             jeton.parentFile.mkdirs(); jeton.writeText("R")
             val connexion = ConnexionGoogle(client(serveur), jeton)
-            assertFailsWith<ConnexionRequise> { connexion.jeton() }
-            reponse = 503 to "panne"
             assertFailsWith<ErreurYoutube> { connexion.jeton() }
+            assertTrue(jeton.exists())
+            reponse = 400 to """{"error":"invalid_grant"}"""
+            assertFailsWith<ConnexionRequise> { connexion.jeton() }
+            assertFalse(jeton.exists(), "un jeton refusé ne sert plus")
         }
     }
 }

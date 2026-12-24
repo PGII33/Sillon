@@ -5,6 +5,8 @@ compose = "1.13.0"
 activity = "1.13.1"
 clikt = "5.2.1"
 serialization = "1.13.0"
+coroutines = "1.11.0"
+ytdlp-android = "0.18.1"
 
 [libraries]
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose" }
@@ -13,6 +15,10 @@ compose-material3 = { module = "org.jetbrains.compose.material3:material3", vers
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
+ytdlp-android = { module = "io.github.junkfood02.youtubedl-android:library", version.ref = "ytdlp-android" }
+ffmpeg-android = { module = "io.github.junkfood02.youtubedl-android:ffmpeg", version.ref = "ytdlp-android" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

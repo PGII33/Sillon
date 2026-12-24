@@ -15,9 +15,20 @@ android {
         versionName = version.toString()
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    // Python et ffmpeg pèsent lourd : un fichier par type de processeur (x86_64 : émulateur).
+    splits.abi {
+        isEnable = true
+        reset()
+        include("arm64-v8a", "x86_64")
+        isUniversalApk = false
+    }
+    // Les programmes (python, ffmpeg, qjs) doivent être extraits sur le disque pour être lancés.
+    packaging.jniLibs.useLegacyPackaging = true
 }
 
 dependencies {
     implementation(project(":ui"))
     implementation(libs.activity.compose)
+    implementation(libs.ytdlp.android)
+    implementation(libs.ffmpeg.android)
 }

@@ -2,9 +2,12 @@ package sillon
 
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.util.Base64
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 sealed interface Telechargement {
     data class Recu(val fichier: File) : Telechargement
@@ -22,12 +25,19 @@ interface Telechargeur {
     fun telecharger(videos: List<String>, dossier: File, mp3: Boolean, complet: Boolean, suivi: (String, Telechargement) -> Unit)
 }
 
-class YtDlp(private val commande: List<String> = listOf("yt-dlp")) : Telechargeur {
+/** Programme externe : sa commande et son environnement propre (Android fournit ses programmes hors du chemin habituel). */
+class Programme(private val commande: List<String>, private val environnement: Map<String, String> = emptyMap()) {
+    constructor(nom: String) : this(listOf(nom))
+
+    internal fun lancer(arguments: List<String>, erreursMelees: Boolean = true): Process =
+        ProcessBuilder(commande + arguments).redirectErrorStream(erreursMelees).apply { environment() += environnement }.start()
+}
+
+class YtDlp(private val programme: Programme = Programme("yt-dlp")) : Telechargeur {
     override fun telecharger(videos: List<String>, dossier: File, mp3: Boolean, complet: Boolean, suivi: (String, Telechargement) -> Unit) {
         val restantes = videos.toMutableSet()
         var derniereErreur = "yt-dlp s'est arrêté sans explication"
-        val processus = ProcessBuilder(commande + options(dossier, mp3, complet) + videos.map { "https://www.youtube.com/watch?v=$it" })
-            .redirectErrorStream(true).start()
+        val processus = programme.lancer(options(dossier, mp3, complet) + videos.map { "https://www.youtube.com/watch?v=$it" })
         suivreProcessus(processus) { ligne ->
             if (ligne.startsWith("SILLON\t")) {
                 val (_, id, chemin) = ligne.split('\t', limit = 3)
@@ -69,38 +79,74 @@ class YtDlp(private val commande: List<String> = listOf("yt-dlp")) : Telechargeu
 }
 
 /** Lit la sortie d'un processus ligne par ligne, et l'arrête si le fil est interrompu ou le programme quitté. */
-internal fun suivreProcessus(processus: Process, ligne: (String) -> Unit): Int {
+internal fun suivreProcessus(processus: Process, ligne: (String) -> Unit): Int =
+    suivreOctets(processus) { flux -> flux.bufferedReader().forEachLine(ligne) }
+
+/** Fil dont l'interruption arrête aussi le programme en cours : sans cela, la lecture de sa sortie continuerait. */
+internal class FilArretable(action: Runnable) : Thread(action) {
+    @Volatile var processus: Process? = null
+    override fun interrupt() { super.interrupt(); processus?.destroy() }
+}
+
+internal fun suivreOctets(processus: Process, lire: (InputStream) -> Unit): Int {
+    val fil = Thread.currentThread() as? FilArretable
+    fil?.processus = processus
     val arret = Thread { processus.destroy() }
     runCatching { Runtime.getRuntime().addShutdownHook(arret) }
     try {
-        processus.outputStream.close()
-        processus.inputStream.bufferedReader().forEachLine(ligne)
-        return processus.waitFor()
+        if (Thread.interrupted()) throw InterruptedException()
+        runCatching { processus.outputStream.close() }
+        try { lire(processus.inputStream) } catch (e: IOException) { if (!Thread.currentThread().isInterrupted) throw e }
+        val code = processus.waitFor()
+        // Un programme arrêté par nous ne dit rien sur le fichier.
+        if (Thread.interrupted()) throw InterruptedException()
+        return code
     } finally {
+        fil?.processus = null
         if (processus.isAlive) { processus.destroy(); processus.waitFor(5, TimeUnit.SECONDS) }
         runCatching { Runtime.getRuntime().removeShutdownHook(arret) }
     }
 }
 
+/** Ce qu'on apprend en écoutant un morceau en entier. [duree] en secondes ; [empreinte] nulle s'il est trop court. */
+data class Ecoute(val duree: Double, val empreinte: String?)
+
 /** Ce que le cœur attend de ffmpeg. */
 interface OutilsAudio {
-    /** Durée réelle en secondes, obtenue en décodant tout le fichier. Nulle si le fichier est abîmé. */
-    fun dureeDecodee(fichier: File): Double?
+    /** Décode tout le fichier : durée réelle et empreinte sonore en un seul passage. Null si le fichier est abîmé. */
+    fun ecouter(fichier: File): Ecoute?
     /** Copie [source] vers [destination] avec ces métadonnées, sans réencoder. */
     fun copierAvecTags(source: File, destination: File, fiche: Fiche)
 }
 
-class Ffmpeg(private val commande: List<String> = listOf("ffmpeg")) : OutilsAudio {
-    override fun dureeDecodee(fichier: File): Double? {
-        var duree: Double? = null
-        var erreur = false
-        val code = lancer(listOf("-v", "error", "-xerror", "-i", fichier.path, "-map", "0:a:0", "-f", "null", "-progress", "pipe:1", "-nostats", "-")) {
-            when {
-                it.startsWith("out_time_us=") -> duree = it.substringAfter('=').toLongOrNull()?.div(1e6) ?: duree
-                !Regex("^[a-z_0-9]+=.*").matches(it) && it.isNotBlank() -> erreur = true
+class Ffmpeg(private val programme: Programme = Programme("ffmpeg")) : OutilsAudio {
+    override fun ecouter(fichier: File): Ecoute? {
+        val processus = programme.lancer(
+            listOf(
+                "-nostdin", "-v", "error", "-xerror", "-i", fichier.path, "-map", "0:a:0",
+                "-ac", "1", "-ar", "${Chromaprint.FREQUENCE}", "-f", "s16le", "pipe:1",
+            ),
+            erreursMelees = false,
+        )
+        val erreurs = AtomicBoolean()
+        val lecteur = thread { runCatching { processus.errorStream.bufferedReader().forEachLine { if (it.isNotBlank()) erreurs.set(true) } } }
+        val chromaprint = Chromaprint()
+        var sons = 0L
+        val code = suivreOctets(processus) { flux ->
+            val tampon = ByteArray(1 shl 16)
+            var reste = 0
+            while (true) {
+                val lus = flux.read(tampon, reste, tampon.size - reste)
+                if (lus < 0) break
+                val total = reste + lus
+                for (i in 0 until total - 1 step 2) chromaprint.ajouter((tampon[i].toInt() and 0xff or (tampon[i + 1].toInt() shl 8)).toShort())
+                sons += total / 2
+                reste = total % 2
+                if (reste == 1) tampon[0] = tampon[total - 1]
             }
         }
-        return duree.takeIf { code == 0 && !erreur }
+        lecteur.join()
+        return if (code != 0 || erreurs.get() || sons == 0L) null else Ecoute(sons.toDouble() / Chromaprint.FREQUENCE, chromaprint.empreinte())
     }
 
     override fun copierAvecTags(source: File, destination: File, fiche: Fiche) {
@@ -138,5 +184,5 @@ class Ffmpeg(private val commande: List<String> = listOf("ffmpeg")) : OutilsAudi
     }
 
     private fun lancer(arguments: List<String>, ligne: (String) -> Unit) =
-        suivreProcessus(ProcessBuilder(commande + "-nostdin" + arguments).redirectErrorStream(true).start(), ligne)
+        suivreProcessus(programme.lancer(listOf("-nostdin") + arguments), ligne)
 }

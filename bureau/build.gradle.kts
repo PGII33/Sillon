@@ -10,6 +10,7 @@ kotlin { compilerOptions.jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.J
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 
 dependencies {
+    implementation(libs.coroutines.swing)
     implementation(project(":ui"))
     implementation(compose.desktop.currentOs)
     implementation(libs.clikt)

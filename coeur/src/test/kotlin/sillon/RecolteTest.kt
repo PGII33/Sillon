@@ -35,7 +35,7 @@ class RecolteTest {
         }
     }
     private val audio = object : OutilsAudio {
-        override fun dureeDecodee(fichier: File) = fichier.readText().toDoubleOrNull()
+        override fun ecouter(fichier: File) = fichier.readText().toDoubleOrNull()?.let { Ecoute(it, null) }
         override fun copierAvecTags(source: File, destination: File, fiche: Fiche) = destination.writeText("${fiche.tags()}")
     }
 

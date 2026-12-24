@@ -1,0 +1,79 @@
+package sillon.android
+
+import android.Manifest
+import android.app.Application
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+import kotlinx.coroutines.flow.MutableStateFlow
+import sillon.*
+import sillon.ui.Plateforme
+import sillon.ui.Vue
+import java.io.File
+
+/** Porte ce qui doit survivre aux écrans : la récolte et l'état de l'interface. */
+class SillonApp : Application(), Plateforme {
+    val espace by lazy {
+        val musique = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+        Espace(File(filesDir, "config"), File(filesDir, "donnees"), parDefaut = File(musique, "Sillon"))
+    }
+    val atelier by lazy { Atelier(espace, OutilsAndroid(this)) }
+    val vue by lazy { Vue(espace, atelier, this) }
+    /** L'écran visible, seul capable d'ouvrir un sélecteur de fichiers. */
+    var ecran: MainActivity? = null
+
+    // ---- Fichiers
+
+    override val accesFichiers = MutableStateFlow(false)
+
+    fun relireAcces() {
+        accesFichiers.value = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+        else checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    }
+
+    override fun demanderAcces() {
+        val ecran = ecran ?: return
+        if (Build.VERSION.SDK_INT >= 30) ecran.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+        else ecran.demanderFichiers()
+    }
+
+    override suspend fun choisirDossier() = ecran?.choisirDossier()
+    override suspend fun choisirJson() = ecran?.choisirJson()
+
+    // ---- Travail de fond
+
+    override fun recolter(toutReessayer: Boolean) {
+        ecran?.demanderNotifications()
+        startForegroundService(Intent(this, RecolteService::class.java).putExtra(RecolteService.TOUT_REESSAYER, toutReessayer))
+    }
+
+    /** Sans service visible, Android gèle l'appli dès que le navigateur passe devant. */
+    override suspend fun <T> enFond(message: String, action: () -> T): T = RecolteService.garderEveille(this, message, action)
+
+    override fun ouvrir(url: String) = startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
+    override val programmerQuotidienne: ((Boolean) -> Unit) = { active ->
+        val planificateur = getSystemService(JobScheduler::class.java)
+        if (!active) planificateur.cancel(RecolteQuotidienne.ID)
+        else planificateur.schedule(
+            JobInfo.Builder(RecolteQuotidienne.ID, ComponentName(this, RecolteQuotidienne::class.java))
+                .setPeriodic(24 * 60 * 60_000L)
+                .setRequiresCharging(true)
+                .setRequiredNetwork(
+                    NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        // Un VPN par-dessus le Wi-Fi convient aussi.
+                        .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(),
+                )
+                .setPersisted(true).build(),
+        )
+    }
+}
