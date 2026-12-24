@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.Sillon" parent="android:Theme.Material.NoActionBar" />
+</resources>
