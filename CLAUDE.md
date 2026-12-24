@@ -9,6 +9,14 @@ Application Android et NixOS (Kotlin Multiplatform, Compose) qui récolte des pl
 - Aucune clé ni aucun jeton dans le dépôt.
 - Les tests n'agissent jamais sur une vraie playlist ni sur une vraie bibliothèque.
 
+## Code
+
+- `coeur` : toute la logique, bibliothèque JVM sans dépendance à Android ni au bureau. `ui` : interface Compose partagée. `bureau` : commande `sillon` et fenêtre. `android` : appli.
+- `nix develop` fournit tous les outils (JDK, SDK Android, émulateur).
+- Tout vérifier : `./gradlew test :bureau:installDist :android:assembleDebug`
+- Commande : `bureau/build/install/sillon/bin/sillon`
+- Émulateur sans fenêtre : `sillon-emulateur`. Si le réseau manque : `adb shell cmd wifi connect-network AndroidWifi open`
+
 ## Agent skills
 
 ### Issue tracker
