@@ -20,6 +20,8 @@ import sillon.*
 import sillon.ui.App
 import java.io.File
 import java.io.IOException
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 private fun dossierConfig() = File(
     System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() } ?: "${System.getProperty("user.home")}/.config",
@@ -126,11 +128,12 @@ private class ChoisirBibliotheque : Commande("bibliotheque", "Affiche ou choisit
     }
 }
 
-private class Recolter : Commande("recolter", "Télécharge les morceaux des playlists sources. Ne retire encore rien des playlists.") {
+private class Recolter : Commande("recolter", "Télécharge les morceaux des playlists sources, puis les en retire.") {
     val mp3 by option("--mp3", help = "Convertir en MP3 au lieu de garder le format d'origine").flag()
     val paralleles by option("--paralleles", help = "Téléchargements à la fois (3 par défaut)").int().restrictTo(1..8).default(3)
     val reessayer by option("--tout-reessayer", help = "Retenter aussi les vidéos notées indisponibles").flag()
     val oui by option("--oui", help = "Tout télécharger sans poser de question").flag()
+    val sansRetrait by option("--sans-retrait", help = "Ne rien retirer des playlists").flag()
 
     override fun executer() {
         val dossier = fichierBibliotheque().takeIf { it.exists() }?.let { File(it.readText()) }
@@ -138,8 +141,8 @@ private class Recolter : Commande("recolter", "Télécharge les morceaux des pla
         if (!dossier.isDirectory) arreter("La bibliothèque $dossier est introuvable.")
         val actives = sources().toutes()
         if (actives.isEmpty()) arreter("Aucune playlist source. Vois « sillon playlists », puis « sillon activer ».")
-        val resultats = Recolte(
-            youtube(), YtDlp(), Ffmpeg(), Bibliotheque(dossier), dossierDonnees(), Options(mp3, paralleles, reessayer),
+        val bilan = Recolte(
+            youtube(), YtDlp(), Ffmpeg(), Bibliotheque(dossier), dossierDonnees(), Options(mp3, paralleles, reessayer, retirer = !sansRetrait),
         ).lancer(actives, ::demander) { titre, r ->
             when (r) {
                 is Resultat.Acquis -> echo("✓ $titre → ${r.fichier.relativeTo(dossier)}")
@@ -147,12 +150,16 @@ private class Recolter : Commande("recolter", "Télécharge les morceaux des pla
                 Resultat.Ecarte -> echo("- $titre : écarté")
                 is Resultat.Echec -> echo("✗ $titre : ${r.raison}")
             }
-        }.values
+        }
+        val resultats = bilan.resultats.values
         val echecs = resultats.count { it is Resultat.Echec }
         echo(
             "${resultats.count { it is Resultat.Acquis }} acquis, ${resultats.count { it is Resultat.DejaAcquis }} déjà là, " +
                 "${resultats.count { it is Resultat.Ecarte }} écartés, $echecs en échec.",
         )
+        val (retires, manques, raison) = bilan.retraits
+        if (retires > 0) echo("$retires retirés de leur playlist. Pour en remettre un : sillon historique")
+        if (manques > 0) echo("$manques retraits remis à la prochaine récolte ($raison).")
         if (echecs > 0) throw ProgramResult(2)
     }
 
@@ -165,6 +172,27 @@ private class Recolter : Commande("recolter", "Télécharge les morceaux des pla
     ).ask() == true
 }
 
+private class AfficherHistorique : Commande("historique", "Liste les entrées retirées des playlists sources.") {
+    override fun executer() {
+        val retraits = historique(dossierDonnees()).tous()
+        if (retraits.isEmpty()) echo("Rien n'a encore été retiré.")
+        val format = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(ZoneId.systemDefault())
+        retraits.forEach {
+            val etat = when (it.etat) { EtatRetrait.PREVU -> "en attente"; EtatRetrait.FAIT -> "retiré"; EtatRetrait.REMIS -> "remis" }
+            echo("${format.format(it.date)}  ${etat.padEnd(10)}  ${it.video}  ${it.titre} (${it.playlist.titre})")
+        }
+    }
+}
+
+private class Restaurer : Commande("restaurer", "Remet une vidéo à la fin de sa playlist. Les récoltes suivantes l'y laisseront.") {
+    val video by argument(help = "Identifiant donné par « sillon historique »")
+    override fun executer() {
+        val remis = avecVerrou(dossierDonnees()) { historique(dossierDonnees()).remettre(video, youtube()) }
+        if (remis.isEmpty()) arreter("Aucun retrait à annuler pour $video.")
+        remis.distinctBy { it.playlist.id }.forEach { echo("« ${it.titre} » est de retour dans « ${it.playlist.titre} ».") }
+    }
+}
+
 private class Interface : CliktCommand("interface") {
     override fun help(context: Context) = "Ouvre la fenêtre."
     override fun run() {
@@ -173,4 +201,4 @@ private class Interface : CliktCommand("interface") {
     }
 }
 
-fun main(args: Array<String>) = Sillon().subcommands(Connexion(), Playlists(), Activer(), Desactiver(), ChoisirBibliotheque(), Recolter(), AfficherEtat(), Interface()).main(args)
+fun main(args: Array<String>) = Sillon().subcommands(Connexion(), Playlists(), Activer(), Desactiver(), ChoisirBibliotheque(), Recolter(), AfficherHistorique(), Restaurer(), AfficherEtat(), Interface()).main(args)

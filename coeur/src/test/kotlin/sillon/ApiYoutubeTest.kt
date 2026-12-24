@@ -35,4 +35,22 @@ class ApiYoutubeTest {
             assertContains(assertFailsWith<ErreurYoutube> { api.miennes() }.message!!, "pas activée")
         }
     }
+
+    @Test fun `retirer une entrée déjà absente n'est pas une erreur`() {
+        var reponse = 204 to ""
+        FauxServeur { chemin, p, _ -> assertEquals("/playlistItems" to "E1", chemin to p["id"]); reponse }.use {
+            val api = ApiYoutube(it.url) { "J" }
+            api.retirer("E1")
+            reponse = 404 to """{"error":{"errors":[{"reason":"playlistItemNotFound"}]}}"""
+            api.retirer("E1")
+            reponse = 403 to """{"error":{"errors":[{"reason":"quotaExceeded"}]}}"""
+            assertFailsWith<QuotaEpuise> { api.retirer("E1") }
+        }
+    }
+
+    @Test fun `ajouter rend la nouvelle entrée`() {
+        FauxServeur { _, p, _ -> assertEquals("snippet", p["part"]); 200 to """{"id":"E9"}""" }.use {
+            assertEquals("E9", ApiYoutube(it.url) { "J" }.ajouter("PL", "V"))
+        }
+    }
 }

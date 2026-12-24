@@ -11,8 +11,8 @@ class FauxServeur(repondre: (chemin: String, parametres: Map<String, String>, au
             val brut = (e.requestURI.rawQuery ?: "") + "&" + e.requestBody.readBytes().decodeToString()
             val (code, corps) = repondre(e.requestURI.path, lireParametres(brut), e.requestHeaders.getFirst("Authorization"))
             val octets = corps.toByteArray()
-            e.sendResponseHeaders(code, octets.size.toLong())
-            e.responseBody.use { it.write(octets) }
+            e.sendResponseHeaders(code, if (code == 204) -1 else octets.size.toLong())
+            e.responseBody.use { if (code != 204) it.write(octets) }
         }
         start()
     }
