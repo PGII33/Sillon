@@ -35,7 +35,7 @@ data class Options(
     /** Écrire aussi les paroles dans un fichier .lrc à côté du morceau. */
     val lrc: Boolean = false,
     val dureeMaxSansDemander: Int = 15 * 60,
-    val attentesMs: List<Long> = listOf(2_000, 30_000),
+    val attentesMs: List<Long> = listOf(2_000, 10_000),
 )
 
 class RecolteEnCours : Exception("Une récolte est déjà en cours")
