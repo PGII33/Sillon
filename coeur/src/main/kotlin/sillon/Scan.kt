@@ -6,8 +6,9 @@ import java.io.IOException
 import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Ce que porte déjà un morceau. [tags] : noms de [Champ] seulement. [image] : vraie piste vidéo, pas une pochette. */
-data class Lecture(val tags: Map<Champ, String>, val pochette: Boolean, val image: Boolean)
+/** Ce que porte déjà un morceau. [tags] : noms de [Champ] seulement. [image] : vraie piste vidéo, pas une pochette.
+ * [extension] : celle qui correspond au contenu, quoi que dise le nom du fichier. */
+data class Lecture(val tags: Map<Champ, String>, val pochette: Boolean, val image: Boolean, val extension: String? = null)
 
 /** Les métadonnées que Sillon sait proposer. [cle] : nom chez ffmpeg. */
 enum class Champ(val cle: String, val nom: String) {

@@ -70,6 +70,7 @@ class Espace(private val config: File, val donnees: File, private val parDefaut:
         set(liste) { config.mkdirs(); fichierExclusions.writeText(liste.distinct().sorted().joinToString("") { "$it\n" }) }
 
     fun propositions() = Propositions(donnees)
+    fun retouches(bibliotheque: Bibliotheque, audio: OutilsAudio, propositions: Propositions) = Retouches(donnees, bibliotheque, audio, propositions)
 
     // ---- Réglages
 

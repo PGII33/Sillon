@@ -56,6 +56,8 @@ class Bibliotheque(val dossier: File) {
         val temporaire = File(place.parentFile, ".sillon-${source.name}")
         try {
             Files.copy(source.toPath(), temporaire.toPath(), REPLACE_EXISTING)
+            // Un fichier remplacé garde ses droits ; le stockage partagé d'Android n'en a pas.
+            if (place.exists()) runCatching { Files.setPosixFilePermissions(temporaire.toPath(), Files.getPosixFilePermissions(place.toPath())) }
             Files.move(temporaire.toPath(), place.toPath(), ATOMIC_MOVE)
         } finally {
             temporaire.delete()

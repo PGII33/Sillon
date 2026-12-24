@@ -15,6 +15,7 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.core.terminal
 import com.github.ajalt.mordant.terminal.YesNoPrompt
+import com.github.ajalt.mordant.terminal.prompt
 import sillon.*
 import java.io.File
 import java.io.IOException
@@ -172,10 +173,9 @@ private class AfficherHistorique : Commande("historique", "Liste les entrées re
     override fun executer() {
         val retraits = espace.historique().tous()
         if (retraits.isEmpty()) echo("Rien n'a encore été retiré.")
-        val format = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(ZoneId.systemDefault())
         retraits.forEach {
             val etat = when (it.etat) { EtatRetrait.PREVU -> "en attente"; EtatRetrait.FAIT -> "retiré"; EtatRetrait.REMIS -> "remis" }
-            echo("${format.format(it.date)}  ${etat.padEnd(10)}  ${it.video}  ${it.titre} (${it.playlist.titre})")
+            echo("${JOUR.format(it.date)}  ${etat.padEnd(10)}  ${it.video}  ${it.titre} (${it.playlist.titre})")
         }
     }
 }
@@ -226,16 +226,73 @@ private class AfficherPropositions : Commande("propositions", "Montre l'avant et
     override fun executer() {
         val attente = espace.propositions().enAttente()
         if (attente.isEmpty()) echo("Rien à proposer. Pour chercher : sillon scanner")
-        fun court(texte: String) = texte.lineSequence().first().let { if (it.length > 60 || '\n' in texte) it.take(60) + "…" else it }
-        attente.sortedBy { !it.sure }.forEach { p ->
-            echo("\n${if (p.sure) "Sûre" else "Douteuse"} : ${espace.bibliotheque?.let { p.fichier.relativeToOrSelf(it) } ?: p.fichier}")
-            p.changements.forEach { c ->
-                val apres = if (c.champ == Champ.POCHETTE) "image trouvée" else court(c.apres)
-                echo("  [${if (p.coche(c)) "x" else " "}] ${c.champ.nom} : ${c.avant?.let { "${court(it)} → " }.orEmpty()}$apres")
+        attente.sortedBy { !it.sure }.forEach { echo(decrire(it)) }
+    }
+}
+
+private fun chemin(f: File) = espace.bibliotheque?.let { f.relativeToOrSelf(it) } ?: f
+
+private fun decrire(p: Proposition): String {
+    fun court(texte: String) = texte.lineSequence().first().let { if (it.length > 60 || '\n' in texte) it.take(60) + "…" else it }
+    return "\n${if (p.sure) "Sûre" else "Douteuse"} : ${chemin(p.fichier)}" + p.changements.joinToString("") { c ->
+        val apres = if (c.champ == Champ.POCHETTE) "image trouvée" else court(c.apres)
+        "\n  [${if (p.coche(c)) "x" else " "}] ${c.champ.nom} : ${c.avant?.let { "${court(it)} → " }.orEmpty()}$apres"
+    }
+}
+
+private class Appliquer : Commande("appliquer", "Écrit les propositions validées, une par une ou toutes les sûres. Annulable pendant 90 jours.") {
+    val sures by option("--sures", help = "Appliquer sans question ce qui est coché dans les propositions sûres").flag()
+    override fun executer() {
+        val dossier = espace.bibliotheque ?: arreter("Choisis d'abord ton dossier de musique : sillon bibliotheque <dossier>")
+        avecVerrou(espace.donnees) {
+            val propositions = espace.propositions()
+            val retouches = espace.retouches(Bibliotheque(dossier), Ffmpeg(), propositions)
+            var faites = 0
+            fun ecrire(p: Proposition, changements: List<Changement>) = try {
+                retouches.appliquer(p, changements); faites++
+                echo("✓ ${chemin(p.fichier)}")
+            } catch (e: RetoucheRefusee) { echo("✗ ${e.message}") } catch (e: IOException) { echo("✗ ${e.message}") }
+
+            for (p in propositions.enAttente().sortedBy { !it.sure }) {
+                val coches = p.changements.filter(p::coche)
+                if (sures) { if (coches.isNotEmpty()) ecrire(p, coches); continue }
+                echo(decrire(p))
+                val choix = if (coches.isEmpty()) "t = tout appliquer" else "c = ce qui est coché, t = tout"
+                when (terminal.prompt("$choix, i = ignorer ce morceau, q = arrêter, Entrée = plus tard", default = "", showDefault = false)?.trim()?.lowercase()) {
+                    "c" -> if (coches.isNotEmpty()) ecrire(p, coches)
+                    "t" -> ecrire(p, p.changements)
+                    "i" -> retouches.classer(p.fichier)
+                    "q", null -> break
+                }
+            }
+            echo("$faites morceaux modifiés." + if (faites > 0) " Pour revenir en arrière : sillon annuler" else "")
+        }
+    }
+}
+
+private class Annuler : Commande("annuler", "Rend un morceau exactement comme avant une modification. Sans identifiant : liste les modifications.") {
+    val id by argument(help = "Identifiant donné par « sillon annuler »").optional()
+    val tout by option("--tout", help = "Annuler toutes les modifications des 90 derniers jours").flag()
+    override fun executer() {
+        val dossier = espace.bibliotheque ?: arreter("Aucune bibliothèque choisie.")
+        avecVerrou(espace.donnees) {
+            val retouches = espace.retouches(Bibliotheque(dossier), Ffmpeg(), espace.propositions())
+            val liste = retouches.annulables()
+            if (id == null && !tout) {
+                if (liste.isEmpty()) echo("Aucune modification à annuler.")
+                liste.forEach { r -> echo("${JOUR.format(r.date)}  ${r.id}  ${chemin(r.fichier)} : ${r.champs.joinToString { it.nom.lowercase() }}") }
+            } else {
+                val choisies = if (tout) liste else liste.filter { it.id == id }.ifEmpty { arreter("Aucune modification $id.") }
+                // De la plus récente à la plus ancienne : un morceau retouché deux fois revient à son origine.
+                choisies.forEach { r ->
+                    try { retouches.annuler(r); echo("✓ ${chemin(r.fichier)}") } catch (e: RetoucheRefusee) { echo("✗ ${e.message}") }
+                }
             }
         }
     }
 }
+
+private val JOUR = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(ZoneId.systemDefault())
 
 private class Interface : CliktCommand("interface") {
     override fun help(context: Context) = "Ouvre la fenêtre."
@@ -244,4 +301,4 @@ private class Interface : CliktCommand("interface") {
     }
 }
 
-fun main(args: Array<String>) = Sillon().subcommands(Connexion(), RelierAcoustId(), Playlists(), Activer(), Desactiver(), ChoisirBibliotheque(), Recolter(), AfficherHistorique(), Restaurer(), Exclure(), Scanner(), AfficherPropositions(), AfficherEtat(), Interface()).main(args)
+fun main(args: Array<String>) = Sillon().subcommands(Connexion(), RelierAcoustId(), Playlists(), Activer(), Desactiver(), ChoisirBibliotheque(), Recolter(), AfficherHistorique(), Restaurer(), Exclure(), Scanner(), AfficherPropositions(), Appliquer(), Annuler(), AfficherEtat(), Interface()).main(args)
