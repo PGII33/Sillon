@@ -28,7 +28,9 @@ class AtelierTest {
             }
         }
         override val audio = object : OutilsAudio {
-            override fun lire(fichier: File) = error("inutile ici")
+            override fun modifier(source: File, destination: File, tags: Map<Champ, String>, pochette: ByteArray?) = error("inutile ici")
+        override fun sceau(fichier: File) = error("inutile ici")
+        override fun lire(fichier: File) = error("inutile ici")
         override fun ecouter(fichier: File) = Ecoute(videos.getValue(fichier.nameWithoutExtension).duree.toDouble(), null)
             override fun copierAvecTags(source: File, destination: File, fiche: Fiche) = destination.writeText(fiche.titre)
         }

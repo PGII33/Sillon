@@ -26,6 +26,8 @@ sillon recolter
 sillon exclure <dossier>       # ignoré par le scan
 sillon scanner                 # ne modifie aucun fichier
 sillon propositions            # avant / après
+sillon appliquer --sures       # ou sans option : un par un
+sillon annuler                 # rend un fichier à l’octet près, pendant 90 jours
 ```
 
 ## Android

@@ -120,13 +120,19 @@ interface OutilsAudio {
     fun lire(fichier: File): Lecture?
     /** Copie [source] vers [destination] avec ces métadonnées, sans réencoder. */
     fun copierAvecTags(source: File, destination: File, fiche: Fiche)
+    /** Copie [source] en ne changeant que ces métadonnées. [pochette] nulle : celle du morceau est gardée. */
+    fun modifier(source: File, destination: File, tags: Map<Champ, String>, pochette: ByteArray?)
+    /** Empreinte exacte du son encodé, sans les étiquettes. Null si le fichier est illisible. */
+    fun sceau(fichier: File): String?
 }
 
 class Ffmpeg(
     private val programme: Programme = Programme("ffmpeg"),
     private val lecteur: Programme = Programme("ffprobe"),
 ) : OutilsAudio {
-    override fun lire(fichier: File): Lecture? {
+    private class Contenu(val tags: Map<String, String>, val pochette: Boolean, val image: Boolean, val extension: String?)
+
+    private fun ouvrir(fichier: File): Contenu? {
         val sortie = StringBuilder()
         val processus = lecteur.lancer(listOf("-v", "quiet", "-of", "json", "-show_format", "-show_streams", fichier.path))
         if (suivreProcessus(processus) { sortie.append(it) } != 0) return null
@@ -137,6 +143,22 @@ class Ffmpeg(
         // Opus et Ogg rangent leurs tags dans la piste, les autres formats dans le fichier.
         val tags = listOf(son, json.objet("format")).flatMap { it?.objet("tags")?.entries.orEmpty() }
             .associate { (cle, valeur) -> cle.lowercase() to valeur.jsonPrimitive.content.trim() }.filterValues { it.isNotEmpty() }
+        val (pochettes, films) = images.partition { it.objet("disposition")?.texte("attached_pic") == "1" }
+        val conteneur = json.objet("format")?.texte("format_name").orEmpty().split(',')
+        val extension = when (son.texte("codec_name")) {
+            "mp3" -> "mp3"
+            "aac", "alac" -> "m4a"
+            "opus" -> if ("ogg" in conteneur) "opus" else "webm"
+            "vorbis" -> if ("ogg" in conteneur) "ogg" else "webm"
+            "flac" -> "flac"
+            else -> null
+        }
+        return Contenu(tags, pochettes.isNotEmpty(), films.isNotEmpty(), extension)
+    }
+
+    override fun lire(fichier: File): Lecture? {
+        val contenu = ouvrir(fichier) ?: return null
+        val tags = contenu.tags
         fun trouver(champ: Champ) = when (champ) {
             Champ.POCHETTE -> null
             Champ.PAROLES -> tags.entries.find { it.key.startsWith("lyrics") || it.key == "unsyncedlyrics" }?.value
@@ -144,8 +166,7 @@ class Ffmpeg(
             Champ.ARTISTE_ALBUM -> tags["album_artist"] ?: tags["albumartist"]
             else -> tags[champ.cle]
         }
-        val (pochettes, films) = images.partition { it.objet("disposition")?.texte("attached_pic") == "1" }
-        return Lecture(Champ.entries.mapNotNull { c -> trouver(c)?.let { c to it } }.toMap(), pochettes.isNotEmpty(), films.isNotEmpty())
+        return Lecture(Champ.entries.mapNotNull { c -> trouver(c)?.let { c to it } }.toMap(), contenu.pochette, contenu.image, contenu.extension)
     }
 
     override fun ecouter(fichier: File): Ecoute? {
@@ -177,18 +198,43 @@ class Ffmpeg(
         return if (code != 0 || erreurs.get() || sons == 0L) null else Ecoute(sons.toDouble() / Chromaprint.FREQUENCE, chromaprint.empreinte())
     }
 
-    override fun copierAvecTags(source: File, destination: File, fiche: Fiche) {
-        val opus = destination.extension == "opus"
+    override fun copierAvecTags(source: File, destination: File, fiche: Fiche) = ecrire(source, destination, fiche.tags(), fiche.pochette)
+
+    override fun modifier(source: File, destination: File, tags: Map<Champ, String>, pochette: ByteArray?) {
+        val contenu = ouvrir(source) ?: throw IOException("${source.name} est illisible")
+        val gardes = contenu.tags - SANS_INTERET - tags.keys.flatMap { listOf(it.cle) + AUTRES_NOMS[it].orEmpty() }.toSet()
+        ecrire(source, destination, gardes + tags.mapKeys { it.key.cle }, pochette ?: if (contenu.pochette) extrairePochette(source) else null)
+    }
+
+    private fun extrairePochette(source: File): ByteArray {
+        var image = ByteArray(0)
+        val processus = programme.lancer(listOf("-nostdin", "-v", "quiet", "-i", source.path, "-map", "0:v:0", "-c", "copy", "-f", "image2pipe", "pipe:1"), erreursMelees = false)
+        if (suivreOctets(processus) { image = it.readBytes() } != 0) throw IOException("la pochette de ${source.name} est illisible")
+        // Certains logiciels laissent des octets parasites avant l'image.
+        val debut = (0..minOf(16, image.size - 4)).firstOrNull { i -> SIGNATURES.any { s -> s.indices.all { image[i + it] == s[it] } } }
+            ?: throw IOException("la pochette de ${source.name} est illisible")
+        return image.copyOfRange(debut, image.size)
+    }
+
+    override fun sceau(fichier: File): String? {
+        val sortie = StringBuilder()
+        val code = lancer(listOf("-v", "quiet", "-i", fichier.path, "-map", "0:a:0", "-c", "copy", "-f", "md5", "-")) { sortie.append(it) }
+        return sortie.toString().takeIf { code == 0 && it.startsWith("MD5=") }
+    }
+
+    private fun ecrire(source: File, destination: File, etiquettes: Map<String, String>, pochette: ByteArray?) {
+        // Opus et Ogg ont le même format d'étiquettes.
+        val opus = destination.extension in setOf("opus", "ogg")
         val tags = File(destination.path + ".txt")
         val image = File(destination.path + ".img")
         try {
             // Opus range ses tags et sa pochette dans la piste, les autres formats dans le fichier.
             // On passe par un fichier : paroles et pochette dépassent la taille permise pour un argument.
-            val pochetteOpus = fiche.pochette?.takeIf { opus }?.let { mapOf("METADATA_BLOCK_PICTURE" to blocImage(it)) }.orEmpty()
-            tags.writeText(";FFMETADATA1\n" + (fiche.tags() + pochetteOpus).map { (cle, valeur) -> "$cle=${echapper(valeur)}\n" }.joinToString(""))
+            val pochetteOpus = pochette?.takeIf { opus }?.let { mapOf("METADATA_BLOCK_PICTURE" to blocImage(it)) }.orEmpty()
+            tags.writeText(";FFMETADATA1\n" + (etiquettes + pochetteOpus).map { (cle, valeur) -> "$cle=${echapper(valeur)}\n" }.joinToString(""))
             val arguments = mutableListOf("-v", "error", "-y", "-i", source.path, "-i", tags.path)
-            if (fiche.pochette != null && !opus) {
-                image.writeBytes(fiche.pochette)
+            if (pochette != null && !opus) {
+                image.writeBytes(pochette)
                 arguments += listOf("-i", image.path, "-map", "2:v:0", "-disposition:v:0", "attached_pic", "-metadata:s:v:0", "comment=Cover (front)")
             }
             arguments += listOf("-map", "0:a:0", "-c", "copy")
@@ -202,6 +248,13 @@ class Ffmpeg(
     }
 
     private fun echapper(texte: String) = texte.replace(Regex("""[=;#\\\n]""")) { "\\" + it.value }
+
+    private companion object {
+        /** Écrites par ffmpeg lui-même, ou propres au conteneur. */
+        val SANS_INTERET = setOf("encoder", "major_brand", "minor_version", "compatible_brands", "creation_time", "handler_name", "vendor_id", "language", "metadata_block_picture")
+        val SIGNATURES = listOf(byteArrayOf(-1, -40, -1), byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47))
+        val AUTRES_NOMS = mapOf(Champ.ANNEE to listOf("year"), Champ.ARTISTE_ALBUM to listOf("albumartist"), Champ.PAROLES to listOf("unsyncedlyrics"))
+    }
 
     /** Bloc image du format FLAC, repris par Opus. Taille et couleurs laissées à zéro : les lecteurs lisent l'image. */
     private fun blocImage(image: ByteArray): String {

@@ -15,6 +15,8 @@ class ScanTest {
     private val lectures = HashMap<String, Lecture>()
     private val audio = object : OutilsAudio {
         override fun ecouter(fichier: File) = if (fichier.readText() == "abîmé") null else Ecoute(200.4, "AQ")
+        override fun modifier(source: File, destination: File, tags: Map<Champ, String>, pochette: ByteArray?) = error("inutile ici")
+        override fun sceau(fichier: File) = error("inutile ici")
         override fun lire(fichier: File) = lectures[fichier.name] ?: Lecture(emptyMap(), pochette = false, image = false)
         override fun copierAvecTags(source: File, destination: File, fiche: Fiche) = error("un scan n'écrit jamais")
     }

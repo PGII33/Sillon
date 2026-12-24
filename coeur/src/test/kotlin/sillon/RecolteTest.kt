@@ -35,6 +35,8 @@ class RecolteTest {
         }
     }
     private val audio = object : OutilsAudio {
+        override fun modifier(source: File, destination: File, tags: Map<Champ, String>, pochette: ByteArray?) = error("inutile ici")
+        override fun sceau(fichier: File) = error("inutile ici")
         override fun lire(fichier: File) = error("inutile ici")
         override fun ecouter(fichier: File) = fichier.readText().toDoubleOrNull()?.let { Ecoute(it, null) }
         override fun copierAvecTags(source: File, destination: File, fiche: Fiche) = destination.writeText("${fiche.tags()}")
