@@ -42,6 +42,13 @@ private fun connexion() = ConnexionGoogle(
     File(dossierConfig(), "jeton"),
 )
 
+private fun clesAcoustId() = ClesAcoustId(File(dossierConfig(), "acoustid_key"), File(dossierConfig(), "acoustid_utilisateur"))
+
+private fun ouvrir(url: String) {
+    runCatching { ProcessBuilder("xdg-open", url).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }
+        .getOrNull()
+}
+
 private fun youtube() = connexion().let { ApiYoutube(jeton = it::jeton) }
 
 /** Commande dont les erreurs prévues s'affichent en une phrase, sans trace. */
@@ -76,11 +83,19 @@ private class Connexion : Commande("connexion", "Connecte un compte Google par l
     override fun executer() {
         connexion().connecter { url ->
             echo("Ouvre cette page si le navigateur ne s'ouvre pas :\n$url")
-            runCatching {
-                ProcessBuilder("xdg-open", url).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
-            }
+            ouvrir(url)
         }
         echo("Compte Google connecté.")
+    }
+}
+
+private class RelierAcoustId : Commande("acoustid", "Autorise la reconnaissance des morceaux au son (compte AcoustID gratuit).") {
+    override fun executer() {
+        val approuve = clesAcoustId().relier(appareil = "Sillon") { url, code ->
+            echo("Approuve la demande sur cette page, code $code :\n$url")
+            ouvrir(url)
+        }
+        echo(if (approuve) "AcoustID est relié." else arreter("La demande n'a pas été approuvée."))
     }
 }
 
@@ -133,6 +148,7 @@ private class Recolter : Commande("recolter", "Télécharge les morceaux des pla
     val paralleles by option("--paralleles", help = "Téléchargements à la fois (3 par défaut)").int().restrictTo(1..8).default(3)
     val reessayer by option("--tout-reessayer", help = "Retenter aussi les vidéos notées indisponibles").flag()
     val oui by option("--oui", help = "Tout télécharger sans poser de question").flag()
+    val lrc by option("--lrc", help = "Écrire aussi les paroles dans un fichier .lrc").flag()
     val sansRetrait by option("--sans-retrait", help = "Ne rien retirer des playlists").flag()
 
     override fun executer() {
@@ -141,11 +157,12 @@ private class Recolter : Commande("recolter", "Télécharge les morceaux des pla
         if (!dossier.isDirectory) arreter("La bibliothèque $dossier est introuvable.")
         val actives = sources().toutes()
         if (actives.isEmpty()) arreter("Aucune playlist source. Vois « sillon playlists », puis « sillon activer ».")
+        val metadonnees = Metadonnees(File(dossierDonnees(), "cache"), clesAcoustId(), Fpcalc())
         val bilan = Recolte(
-            youtube(), YtDlp(), Ffmpeg(), Bibliotheque(dossier), dossierDonnees(), Options(mp3, paralleles, reessayer, retirer = !sansRetrait),
+            youtube(), YtDlp(), Ffmpeg(), Bibliotheque(dossier), dossierDonnees(), Options(mp3, paralleles, reessayer, retirer = !sansRetrait, lrc = lrc), metadonnees,
         ).lancer(actives, ::demander) { titre, r ->
             when (r) {
-                is Resultat.Acquis -> echo("✓ $titre → ${r.fichier.relativeTo(dossier)}")
+                is Resultat.Acquis -> echo("${if (r.aCompleter) "~" else "✓"} $titre → ${r.fichier.relativeTo(dossier)}")
                 is Resultat.DejaAcquis -> {}
                 Resultat.Ecarte -> echo("- $titre : écarté")
                 is Resultat.Echec -> echo("✗ $titre : ${r.raison}")
@@ -157,6 +174,9 @@ private class Recolter : Commande("recolter", "Télécharge les morceaux des pla
             "${resultats.count { it is Resultat.Acquis }} acquis, ${resultats.count { it is Resultat.DejaAcquis }} déjà là, " +
                 "${resultats.count { it is Resultat.Ecarte }} écartés, $echecs en échec.",
         )
+        val aCompleter = resultats.count { it is Resultat.Acquis && it.aCompleter }
+        if (aCompleter > 0) echo("$aCompleter à compléter (~) : aucune métadonnée sûre.")
+        metadonnees.avis.forEach { echo("Note : $it.") }
         val (retires, manques, raison) = bilan.retraits
         if (retires > 0) echo("$retires retirés de leur playlist. Pour en remettre un : sillon historique")
         if (manques > 0) echo("$manques retraits remis à la prochaine récolte ($raison).")
@@ -201,4 +221,4 @@ private class Interface : CliktCommand("interface") {
     }
 }
 
-fun main(args: Array<String>) = Sillon().subcommands(Connexion(), Playlists(), Activer(), Desactiver(), ChoisirBibliotheque(), Recolter(), AfficherHistorique(), Restaurer(), AfficherEtat(), Interface()).main(args)
+fun main(args: Array<String>) = Sillon().subcommands(Connexion(), RelierAcoustId(), Playlists(), Activer(), Desactiver(), ChoisirBibliotheque(), Recolter(), AfficherHistorique(), Restaurer(), AfficherEtat(), Interface()).main(args)

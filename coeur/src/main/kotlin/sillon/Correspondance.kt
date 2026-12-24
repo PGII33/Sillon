@@ -1,0 +1,62 @@
+package sillon
+
+import java.text.Normalizer
+import kotlin.math.abs
+
+/** Un enregistrement proposé par une source de métadonnées. [duree] en secondes. */
+internal data class Candidat(
+    val titre: String,
+    val artistes: List<String>,
+    val duree: Double?,
+    /** Précision de la source, comme « live in Paris ». */
+    val precision: String = "",
+)
+
+private val VERSIONS = mapOf(
+    "remix" to "remix|rmx|bootleg|mashup", "live" to "live|en concert", "acoustique" to "acoustic|acoustique|unplugged",
+    "accéléré" to "sped up|speed up|nightcore", "ralenti" to "slowed", "reprise" to "cover|reprise|tribute", "instrumental" to "instrumental|karaoke|off vocal",
+    "8d" to "8d", "démo" to "demo", "long" to "extended|1 hour|10 hours|loop", "montage" to "radio edit|edit", "a cappella" to "a cappella|acapella",
+    "orchestre" to "orchestral|piano version|lofi|lo fi",
+).mapValues { Regex("""\b(${it.value})\b""") }
+
+internal fun mots(texte: String) = Normalizer.normalize(texte, Normalizer.Form.NFD).replace(Regex("""\p{M}"""), "")
+    .lowercase().replace(Regex("""['’]"""), "").replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
+
+private fun versions(texte: String): Set<String> = mots(texte).let { t -> VERSIONS.filterValues { it.containsMatchIn(t) }.keys }
+
+private val INVITE = Regex("""\s*[(\[]\s*(feat|ft|featuring|avec|with)\b[^)\]]*[)\]]|\s+(feat|ft)\.?\s.*$""", RegexOption.IGNORE_CASE)
+private val CROCHETS = Regex("""\s*[(\[][^()\[\]]*[)\]]""")
+
+/** Titre à comparer : entier s'il désigne une version (« X Remix » n'est pas « Y Remix »), sinon sans ses crochets. */
+private fun noyau(titre: String): String {
+    val sansInvite = titre.replace(INVITE, "")
+    return if (versions(sansInvite).isNotEmpty()) mots(sansInvite) else mots(sansInvite.replace(CROCHETS, "").ifBlank { sansInvite })
+}
+
+/** Le candidat est-il le morceau de cette vidéo, et dans la même version ? */
+internal class Correspondance(private val video: Video) {
+    private val deduit = deduire(video.titre, video.chaine)
+    private val texte = " ${mots("${video.titre} ${video.chaine}")} "
+    private val colle = texte.replace(" ", "")
+    private val versionsVideo = versions(video.titre)
+
+    private fun memeVersion(c: Candidat) = versions("${c.titre} ${c.precision}") == versionsVideo
+
+    /** Le son est déjà reconnu : il suffit que le titre et un artiste apparaissent dans la vidéo. */
+    fun confirme(c: Candidat): Boolean {
+        val titre = noyau(c.titre)
+        return titre.isNotEmpty() && " $titre " in texte && memeVersion(c) &&
+            c.artistes.map(::mots).any { it.isNotEmpty() && (" $it " in texte || it.length >= 4 && it.replace(" ", "") in colle) }
+    }
+
+    /** Sans le son : titre, artiste et durée doivent tous concorder. */
+    fun concorde(c: Candidat): Boolean {
+        val artiste = mots(deduit.artiste.replace(INVITE, "")).replace(" ", "")
+        return noyau(c.titre) == noyau(deduit.titre) && memeVersion(c) &&
+            c.artistes.any { mots(it).replace(" ", "") == artiste } &&
+            c.duree != null && abs(c.duree - video.duree) <= 3
+    }
+}
+
+/** Même œuvre, à la casse et aux crochets près. */
+internal fun memeNom(a: String, b: String) = noyau(a) == noyau(b)

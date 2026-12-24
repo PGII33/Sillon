@@ -1,0 +1,228 @@
+package sillon
+
+import kotlinx.serialization.json.*
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Adresses des services, remplaçables dans les tests. */
+data class Adresses(
+    val acoustId: String = ClesAcoustId.ADRESSE,
+    val musicBrainz: String = "https://musicbrainz.org/ws/2",
+    val deezer: String = "https://api.deezer.com",
+    val pochettes: String = "https://coverartarchive.org",
+    val paroles: String = "https://lrclib.net/api",
+)
+
+/**
+ * AcoustID reconnaît le son et donne l'album (copie de la base MusicBrainz, bien plus rapide qu'elle).
+ * Sinon MusicBrainz cherche par le nom. Deezer donne genre et pochette, ou remplace les deux. LRCLIB donne les paroles. Chaque service peut manquer sans bloquer les autres.
+ */
+class Metadonnees(
+    private val cache: File,
+    private val cles: ClesAcoustId?,
+    private val empreinte: CalculEmpreinte,
+    private val adresses: Adresses = Adresses(),
+    private val accelerer: Boolean = false,
+) : ChercheurDeFiches {
+    /** Ce que l'utilisateur doit savoir après la récolte, chaque message une seule fois. */
+    val avis: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private val agent = mapOf("User-Agent" to "Sillon/0.1.0")
+    private fun service(nom: String, intervalle: Long, entetes: Map<String, String> = agent) =
+        ServiceWeb(nom, if (accelerer) 0 else intervalle, cache, entetes, if (accelerer) 0 else 2_000)
+
+    private val acoustId = service(
+        "AcoustID", 350,
+        agent + listOfNotNull(cles?.application?.let { "Acoustid-App-Key" to it }, cles?.utilisateur?.let { "Acoustid-User-Key" to it }),
+    )
+    private val musicBrainz = ServiceWeb("MusicBrainz", if (accelerer) 0 else 1_100, cache, agent, if (accelerer) 0 else 2_000, delaiMs = 20_000)
+    private val deezer = service("Deezer", 120)
+    private val pochettes = service("Cover Art Archive", 100)
+    private val lrclib = service("LRCLIB", 100)
+
+    override fun chercher(video: Video, fichier: File): Fiche? {
+        val correspondance = Correspondance(video)
+        val pannes = AtomicBoolean()
+        val reconnus = essayer(pannes) { reconnaitre(fichier) }.orEmpty()
+        val confirmes = reconnus.filter { correspondance.confirme(it.candidat) }
+        // Le son dit autre chose que le titre : l'un des deux se trompe, on ne tranche pas.
+        if (reconnus.isNotEmpty() && confirmes.isEmpty()) return null
+
+        val enregistrements = confirmes.ifEmpty { essayer(pannes) { chercherMusicBrainz(video, correspondance) }.orEmpty() }
+        val choix = enregistrements.flatMap { e -> e.sorties.map { e to it } }.minWithOrNull(compareBy(PREFERENCE) { it.second })
+        val e = choix?.first ?: enregistrements.firstOrNull()
+        val connue = choix?.second
+        // Une compilation ne vaut que si Deezer ne connaît pas mieux.
+        val faible = connue == null || connue.rang >= COMPILATION
+        val surDeezer = essayer(pannes) { chercherDeezer(video, correspondance, e?.candidat, connue?.album.takeUnless { faible }, connue != null) }
+        val sortie = connue.takeUnless { surDeezer?.fiche != null }
+
+        val base = when {
+            sortie != null -> Fiche(
+                e!!.candidat.titre, e.artiste, sortie.artiste, sortie.album,
+                enregistrements.flatMap { it.annees }.minOrNull(), sortie.piste,
+            )
+            surDeezer?.fiche != null -> surDeezer.fiche.copy(
+                annee = (enregistrements.flatMap { it.annees } + listOfNotNull(surDeezer.fiche.annee)).minOrNull(),
+            )
+            // Titre et artiste sont sûrs, mais l'album reste inconnu.
+            e != null -> Fiche(e.candidat.titre, e.artiste)
+            else -> return null
+        }
+        val pochette = surDeezer?.pochette?.let { url -> essayer(pannes) { deezer.image(url) } }
+            ?: sortie?.groupe?.let { essayer(pannes) { pochettes.image("${adresses.pochettes}/release-group/$it/front-500") } }
+        return base.copy(
+            genre = surDeezer?.genre, pochette = pochette, paroles = essayer(pannes) { paroles(base, video.duree) },
+            provisoire = base.album == null && pannes.get(),
+        )
+    }
+
+    /** Un service absent ou une réponse inattendue ne doit jamais empêcher d'acquérir le morceau. */
+    private fun <T> essayer(pannes: AtomicBoolean, action: () -> T?): T? = try {
+        action()
+    } catch (e: ServiceIndisponible) {
+        pannes.set(true); avis += e.message!!; null
+    } catch (e: InterruptedException) {
+        throw e
+    } catch (_: Exception) { null }
+
+    /** Un album, EP ou single où figure l'enregistrement. */
+    private class Sortie(val album: String, val artiste: String, val groupe: String, val rang: Int, val date: String, val piste: Int?)
+
+    private class Enregistrement(val candidat: Candidat, val artiste: String, val sorties: List<Sortie>, premiere: String?) {
+        val annees = (sorties.map { it.date } + premiere.orEmpty()).mapNotNull { it.take(4).toIntOrNull() }
+    }
+
+    private fun rang(type: String?, secondaires: Boolean, artiste: String) = when {
+        artiste == "Various Artists" -> 5
+        secondaires -> COMPILATION
+        else -> when (type?.lowercase()) { "album" -> 0; "ep" -> 1; "single" -> 2; else -> 3 }
+    }
+
+    private fun nomComplet(credits: List<JsonObject>) = credits.joinToString("") { it.texte("name")!! + it.texte("joinphrase").orEmpty() }
+
+    // ---- AcoustID
+
+    private fun reconnaitre(fichier: File): List<Enregistrement> {
+        if (cles?.application == null) return emptyList()
+        val e = empreinte.calculer(fichier) ?: return emptyList<Enregistrement>().also { avis += "Empreinte sonore impossible : fpcalc est-il installé ?" }
+        val reponse = acoustId.json(
+            "${adresses.acoustId}/lookup",
+            mapOf("duration" to e.duree.toString(), "fingerprint" to e.valeur, "meta" to "recordings releasegroups releases tracks compress"),
+            cle = "lookup sorties ${e.duree} ${e.valeur}",
+        ) ?: return emptyList()
+        reponse.objet("error")?.let {
+            avis += when (it.texte("code")) {
+                "21", "6" -> "AcoustID demande ton accord pour reconnaître les morceaux au son : sillon acoustid"
+                else -> "AcoustID a refusé la demande : ${it.texte("message")}"
+            }
+            return emptyList()
+        }
+        return reponse.liste("results").filter { (it.texte("score")?.toDouble() ?: 0.0) >= SCORE_SUR }
+            .flatMap { it.liste("recordings") }.distinctBy { it.texte("id") }.mapNotNull { r ->
+                val artistes = r.liste("artists")
+                val candidat = Candidat(r.texte("title") ?: return@mapNotNull null, artistes.map { it.texte("name")!! }, r.texte("duration")?.toDouble())
+                Enregistrement(candidat, nomComplet(artistes), r.liste("releasegroups").map { sortieAcoustId(it, nomComplet(artistes)) }, null)
+            }
+    }
+
+    private fun sortieAcoustId(groupe: JsonObject, artisteMorceau: String): Sortie {
+        // La réponse compressée omet l'artiste de l'album quand c'est celui du morceau.
+        val artiste = nomComplet(groupe.liste("artists")).ifEmpty { artisteMorceau }
+        val premiere = groupe.liste("releases").minByOrNull { date(it).ifEmpty { "9999" } }
+        return Sortie(
+            groupe.texte("title")!!, artiste, groupe.texte("id")!!,
+            rang(groupe.texte("type"), groupe["secondarytypes"] != null, artiste), premiere?.let(::date).orEmpty(),
+            premiere?.liste("mediums")?.firstOrNull()?.liste("tracks")?.firstOrNull()?.texte("position")?.toIntOrNull(),
+        )
+    }
+
+    private fun date(sortie: JsonObject): String = sortie.objet("date")?.let { d ->
+        listOf("year" to 4, "month" to 2, "day" to 2).map { (cle, taille) -> d.texte(cle)?.padStart(taille, '0') }.takeWhile { it != null }.joinToString("-")
+    }.orEmpty()
+
+    // ---- MusicBrainz
+
+    private fun chercherMusicBrainz(video: Video, correspondance: Correspondance): List<Enregistrement> {
+        val m = deduire(video.titre, video.chaine)
+        val requete = "recording:${guillemets(m.titre)} AND artist:${guillemets(m.artiste)}"
+        val reponse = musicBrainz.json("${adresses.musicBrainz}/recording?" + encoder(mapOf("query" to requete, "fmt" to "json", "limit" to "25")))
+        return reponse?.liste("recordings").orEmpty().mapNotNull { r ->
+            val credits = r.liste("artist-credit")
+            val candidat = Candidat(
+                r.texte("title")!!, credits.map { it.texte("name")!! }, r.texte("length")?.toDouble()?.div(1000), r.texte("disambiguation").orEmpty(),
+            )
+            if (!correspondance.concorde(candidat)) return@mapNotNull null
+            val officielles = r.liste("releases").filter { it.texte("status").let { s -> s == null || s == "Official" } }
+            Enregistrement(candidat, nomComplet(credits), officielles.map { s ->
+                val groupe = s.objet("release-group")
+                val artiste = nomComplet(s.liste("artist-credit")).ifEmpty { candidat.artistes.first() }
+                Sortie(
+                    s.texte("title")!!, artiste, groupe?.texte("id").orEmpty(),
+                    rang(groupe?.texte("primary-type"), !(groupe?.get("secondary-types") as? JsonArray).isNullOrEmpty(), artiste), s.texte("date").orEmpty(),
+                    s.liste("media").firstOrNull()?.liste("track")?.firstOrNull()?.texte("number")?.toIntOrNull(),
+                )
+            }, r.texte("first-release-date"))
+        }
+    }
+
+    // ---- Deezer
+
+    /** [fiche] nulle si l'album choisi ailleurs reste la référence ; [pochette] n'est donnée que pour le même album. */
+    private class TrouveDeezer(val fiche: Fiche?, val genre: String?, val pochette: String?)
+
+    private fun chercherDeezer(
+        video: Video, correspondance: Correspondance, connu: Candidat?, album: String?, sansCompilation: Boolean,
+    ): TrouveDeezer? {
+        val m = connu?.let { TitreArtiste(it.titre, it.artistes.first()) } ?: deduire(video.titre, video.chaine)
+        val trouves = deezer.json("${adresses.deezer}/search?" + encoder(mapOf("q" to "${m.artiste} ${m.titre}", "limit" to "25")))?.liste("data").orEmpty()
+        val pistes = trouves.filter { t ->
+            val c = Candidat(t.texte("title")!!, listOf(t.objet("artist")!!.texte("name")!!), t.texte("duration")?.toDouble())
+            correspondance.concorde(c) || connu != null && correspondance.confirme(c)
+        }.distinctBy { it.objet("album")!!.texte("id") }
+
+        if (album != null) {
+            val meme = pistes.firstOrNull { memeNom(it.objet("album")!!.texte("title")!!, album) }
+            val details = (meme ?: pistes.firstOrNull())?.let(::albumDeezer) ?: return null
+            return TrouveDeezer(null, genre(details), details.texte("cover_xl").takeIf { meme != null })
+        }
+        val (piste, details) = pistes.take(4).mapNotNull { p -> albumDeezer(p)?.let { p to it } }
+            .minWithOrNull(compareBy({ rangDeezer(it.second) }, { it.second.texte("release_date") ?: "9999" })) ?: return null
+        if (sansCompilation && rangDeezer(details) >= COMPILATION) return TrouveDeezer(null, genre(details), null)
+        val artisteAlbum = details.objet("artist")?.texte("name") ?: m.artiste
+        return TrouveDeezer(
+            Fiche(
+                piste.texte("title")!!, piste.objet("artist")!!.texte("name")!!, artisteAlbum, piste.objet("album")!!.texte("title"),
+                // La date d'une compilation n'est pas celle du morceau.
+                annee = details.texte("release_date")?.take(4)?.toIntOrNull().takeIf { rangDeezer(details) < COMPILATION },
+                piste = deezer.json("${adresses.deezer}/track/${piste.texte("id")}")?.texte("track_position")?.toIntOrNull(),
+            ),
+            genre(details), details.texte("cover_xl"),
+        )
+    }
+
+    private fun albumDeezer(piste: JsonObject) = deezer.json("${adresses.deezer}/album/${piste.objet("album")!!.texte("id")}")
+    private fun genre(album: JsonObject) = album.objet("genres")?.liste("data")?.firstOrNull()?.texte("name")
+    private fun rangDeezer(album: JsonObject) =
+        rang(album.texte("record_type"), album.texte("record_type") == "compile", album.objet("artist")?.texte("name").orEmpty())
+
+    // ---- LRCLIB
+
+    private fun paroles(f: Fiche, duree: Int): String? {
+        val r = lrclib.json(
+            "${adresses.paroles}/get?" + encoder(mapOf("artist_name" to f.dossierArtiste, "track_name" to f.titre, "duration" to duree.toString())),
+        ) ?: return null
+        return r.texte("syncedLyrics")?.ifBlank { null } ?: r.texte("plainLyrics")?.ifBlank { null }
+    }
+
+    private fun guillemets(texte: String) = "\"" + texte.replace(Regex("""["\\]"""), " ") + "\""
+
+    private companion object {
+        const val COMPILATION = 4
+        const val SCORE_SUR = 0.85
+        val PREFERENCE = compareBy<Sortie>({ it.rang }, { it.date.ifEmpty { "9999" } }, { it.piste == null })
+    }
+}
+
+internal fun JsonObject.liste(cle: String): List<JsonObject> = (this[cle] as? JsonArray)?.map { it.jsonObject }.orEmpty()

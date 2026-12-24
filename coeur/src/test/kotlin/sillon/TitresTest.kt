@@ -16,6 +16,7 @@ class TitresTest {
         verifier("Basique", "OrelsanVEVO", TitreArtiste("Basique", "Orelsan"))
         verifier("Sous-titre a-b", "Moi", TitreArtiste("Sous-titre a-b", "Moi"))
         verifier("A - B", "Orelsan - Topic", TitreArtiste("A - B", "Orelsan"))
+        verifier("Take Me To Church - BBC", "BBC", TitreArtiste("Take Me To Church", "BBC"))
         verifier("(Lyrics)", "Moi", TitreArtiste("(Lyrics)", "Moi"))
     }
 

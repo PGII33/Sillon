@@ -36,7 +36,7 @@ class RecolteTest {
     }
     private val audio = object : OutilsAudio {
         override fun dureeDecodee(fichier: File) = fichier.readText().toDoubleOrNull()
-        override fun copierAvecTags(source: File, destination: File, tags: Map<String, String>) = destination.writeText("$tags")
+        override fun copierAvecTags(source: File, destination: File, fiche: Fiche) = destination.writeText("${fiche.tags()}")
     }
 
     private fun recolter(options: Options = Options(), demander: (Question) -> Boolean = { error("question inattendue : $it") }) =
@@ -73,7 +73,7 @@ class RecolteTest {
         val r = recolter()
         assertEquals(Resultat.Echec("réseau", false), r["a"])
         assertIs<Resultat.Acquis>(r["b"])
-        assertEquals(3, essais.count { it.first == "a" })
+        assertEquals(listOf(false, false, true), essais.filter { it.first == "a" }.map { it.second }, "la méthode lente en dernier")
         sort = { _, _ -> null }
         assertIs<Resultat.Acquis>(recolter()["a"], "retentée à la récolte suivante")
     }

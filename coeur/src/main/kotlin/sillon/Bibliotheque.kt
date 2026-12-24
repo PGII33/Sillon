@@ -18,16 +18,31 @@ class Bibliotheque(val dossier: File) {
             .forEach { f ->
                 index.putIfAbsent(comparable(f.nameWithoutExtension), f)
                 index.putIfAbsent(comparable("${f.parentFile.name} ${f.nameWithoutExtension}"), f)
+                // « Artiste/Album/01 Titre »
+                val titre = f.nameWithoutExtension.replace(Regex("""^\d{1,3}[ ._-]+"""), "")
+                f.parentFile.parentFile?.let { artiste -> index.putIfAbsent(comparable("${artiste.name} $titre"), f) }
             }
         index
     }
 
-    /** Place libre pour ce morceau : « Artiste/Titre.ext », numérotée si le nom est pris. */
-    fun place(m: TitreArtiste, extension: String, reservees: Set<String>): File {
-        val base = File(dossier, nomDeFichier(m.artiste))
+    /** Place libre : « Artiste/Album/01 Titre.ext », ou « Artiste/Titre.ext » sans album. Numérotée si le nom est pris. */
+    fun place(f: Fiche, extension: String, reservees: Set<String>): File {
+        val artiste = sousDossier(dossier, f.dossierArtiste)
+        val base = f.album?.let { sousDossier(artiste, it) } ?: artiste
+        val numero = f.piste?.takeIf { f.album != null }?.let { "%02d ".format(it) }.orEmpty()
         return generateSequence(1) { it + 1 }
-            .map { File(base, nomDeFichier(m.titre) + (if (it == 1) "" else " ($it)") + ".$extension") }
+            .map { File(base, nomDeFichier(numero + f.titre) + (if (it == 1) "" else " ($it)") + ".$extension") }
             .first { !it.exists() && it.path !in reservees }
+    }
+
+    private val connus = HashMap<File, HashMap<String, File>>()
+
+    /** Reprend un dossier existant au même nom, à la casse et aux accents près : « Spider Zed » va dans « Spider ZED ». */
+    private fun sousDossier(parent: File, nom: String): File {
+        fun cle(n: String) = mots(n).ifEmpty { n }
+        val existants = connus.getOrPut(parent) { parent.listFiles().orEmpty().filter { it.isDirectory }.associateByTo(HashMap()) { cle(it.name) } }
+        val propre = nomDeFichier(nom)
+        return existants.getOrPut(cle(propre)) { File(parent, propre) }
     }
 
     /** Met [source] à sa [place] d'un coup : on ne voit jamais de morceau à moitié copié. */

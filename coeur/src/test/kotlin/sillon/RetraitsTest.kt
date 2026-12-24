@@ -42,7 +42,7 @@ class RetraitsTest {
     }
     private val audio = object : OutilsAudio {
         override fun dureeDecodee(fichier: File) = fichier.readText().toDoubleOrNull()
-        override fun copierAvecTags(source: File, destination: File, tags: Map<String, String>) {
+        override fun copierAvecTags(source: File, destination: File, fiche: Fiche) {
             if ("disque" in source.name) throw IOException("disque plein")
             source.copyTo(destination, overwrite = true)
         }
