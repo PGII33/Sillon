@@ -1,5 +1,6 @@
 package sillon
 
+import kotlinx.serialization.json.*
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -115,11 +116,38 @@ data class Ecoute(val duree: Double, val empreinte: String?)
 interface OutilsAudio {
     /** Décode tout le fichier : durée réelle et empreinte sonore en un seul passage. Null si le fichier est abîmé. */
     fun ecouter(fichier: File): Ecoute?
+    /** Métadonnées déjà présentes. Null si le fichier est illisible. */
+    fun lire(fichier: File): Lecture?
     /** Copie [source] vers [destination] avec ces métadonnées, sans réencoder. */
     fun copierAvecTags(source: File, destination: File, fiche: Fiche)
 }
 
-class Ffmpeg(private val programme: Programme = Programme("ffmpeg")) : OutilsAudio {
+class Ffmpeg(
+    private val programme: Programme = Programme("ffmpeg"),
+    private val lecteur: Programme = Programme("ffprobe"),
+) : OutilsAudio {
+    override fun lire(fichier: File): Lecture? {
+        val sortie = StringBuilder()
+        val processus = lecteur.lancer(listOf("-v", "quiet", "-of", "json", "-show_format", "-show_streams", fichier.path))
+        if (suivreProcessus(processus) { sortie.append(it) } != 0) return null
+        val json = runCatching { Json.parseToJsonElement(sortie.toString()).jsonObject }.getOrNull() ?: return null
+        val pistes = json.liste("streams")
+        val son = pistes.find { it.texte("codec_type") == "audio" } ?: return null
+        val images = pistes.filter { it.texte("codec_type") == "video" }
+        // Opus et Ogg rangent leurs tags dans la piste, les autres formats dans le fichier.
+        val tags = listOf(son, json.objet("format")).flatMap { it?.objet("tags")?.entries.orEmpty() }
+            .associate { (cle, valeur) -> cle.lowercase() to valeur.jsonPrimitive.content.trim() }.filterValues { it.isNotEmpty() }
+        fun trouver(champ: Champ) = when (champ) {
+            Champ.POCHETTE -> null
+            Champ.PAROLES -> tags.entries.find { it.key.startsWith("lyrics") || it.key == "unsyncedlyrics" }?.value
+            Champ.ANNEE -> tags["date"] ?: tags["year"]
+            Champ.ARTISTE_ALBUM -> tags["album_artist"] ?: tags["albumartist"]
+            else -> tags[champ.cle]
+        }
+        val (pochettes, films) = images.partition { it.objet("disposition")?.texte("attached_pic") == "1" }
+        return Lecture(Champ.entries.mapNotNull { c -> trouver(c)?.let { c to it } }.toMap(), pochettes.isNotEmpty(), films.isNotEmpty())
+    }
+
     override fun ecouter(fichier: File): Ecoute? {
         val processus = programme.lancer(
             listOf(
@@ -129,7 +157,7 @@ class Ffmpeg(private val programme: Programme = Programme("ffmpeg")) : OutilsAud
             erreursMelees = false,
         )
         val erreurs = AtomicBoolean()
-        val lecteur = thread { runCatching { processus.errorStream.bufferedReader().forEachLine { if (it.isNotBlank()) erreurs.set(true) } } }
+        val ecouteErreurs = thread { runCatching { processus.errorStream.bufferedReader().forEachLine { if (it.isNotBlank()) erreurs.set(true) } } }
         val chromaprint = Chromaprint()
         var sons = 0L
         val code = suivreOctets(processus) { flux ->
@@ -145,7 +173,7 @@ class Ffmpeg(private val programme: Programme = Programme("ffmpeg")) : OutilsAud
                 if (reste == 1) tampon[0] = tampon[total - 1]
             }
         }
-        lecteur.join()
+        ecouteErreurs.join()
         return if (code != 0 || erreurs.get() || sons == 0L) null else Ecoute(sons.toDouble() / Chromaprint.FREQUENCE, chromaprint.empreinte())
     }
 

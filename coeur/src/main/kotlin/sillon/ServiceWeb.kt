@@ -25,7 +25,7 @@ internal class ServiceWeb(
 
     /** Réponse JSON, ou null si le service ne connaît pas la ressource. [cle] identifie la requête dans le cache. */
     fun json(url: String, formulaire: Map<String, String>? = null, cle: String = url): JsonObject? {
-        val garde = File(cache, empreinte("$nom $cle") + ".json")
+        val garde = File(cache, empreinteTexte("$nom $cle".toByteArray()) + ".json")
         if (garde.exists() && System.currentTimeMillis() - garde.lastModified() < CONSERVATION_MS)
             runCatching { return garde.readText().takeIf { it.isNotEmpty() }?.let { Json.parseToJsonElement(it).jsonObject } }
         val reponse = demander(url, formulaire)
@@ -78,8 +78,8 @@ internal class ServiceWeb(
         }.getOrDefault(false)
     }
 
-    private fun empreinte(texte: String) =
-        MessageDigest.getInstance("SHA-256").digest(texte.toByteArray()).joinToString("") { "%02x".format(it) }
-
     private companion object { const val CONSERVATION_MS = 90L * 24 * 3600 * 1000 }
 }
+
+/** Nom de fichier stable tiré d'un contenu. */
+internal fun empreinteTexte(octets: ByteArray) = MessageDigest.getInstance("SHA-256").digest(octets).joinToString("") { "%02x".format(it) }

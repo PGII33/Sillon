@@ -2,6 +2,8 @@ package sillon
 
 import java.text.Normalizer
 
+internal const val ARTISTE_INCONNU = "Artiste inconnu"
+
 data class TitreArtiste(val titre: String, val artiste: String)
 
 private val BRUIT = Regex(
@@ -21,7 +23,7 @@ fun deduire(titreVideo: String, chaine: String): TitreArtiste {
     // « Titre - Chaîne »
     if (morceaux.size == 2 && comparable(morceaux[1]) == comparable(chaine)) return TitreArtiste(morceaux[0].trim(), chaine.trim())
     if (morceaux.size == 2 && morceaux.all { it.isNotBlank() }) return TitreArtiste(morceaux[1].trim(), morceaux[0].trim())
-    return TitreArtiste(propre, chaine.removeSuffix("VEVO").trim().ifEmpty { "Artiste inconnu" })
+    return TitreArtiste(propre, chaine.removeSuffix("VEVO").trim().ifEmpty { ARTISTE_INCONNU })
 }
 
 /** Forme comparable d'un texte : sans accents, casse, ponctuation ni mentions entre crochets. */

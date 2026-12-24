@@ -34,7 +34,7 @@ class OutilsAndroid(private val contexte: Context) : Outils {
             environnement,
         ),
     )
-    override val audio = Ffmpeg(Programme(listOf("$binaires/libffmpeg.so"), environnement))
+    override val audio = Ffmpeg(Programme(listOf("$binaires/libffmpeg.so"), environnement), Programme(listOf("$binaires/libffprobe.so"), environnement))
 
     override fun preparer(etape: (String) -> Unit): String? {
         YoutubeDL.init(contexte)
