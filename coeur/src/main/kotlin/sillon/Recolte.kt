@@ -5,6 +5,7 @@ import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.StandardOpenOption.*
+import java.time.Instant
 import java.util.concurrent.*
 import kotlin.math.abs
 
@@ -28,11 +29,27 @@ data class Options(
     val paralleles: Int = 3,
     /** Retenter aussi les échecs définitifs des récoltes passées. */
     val toutReessayer: Boolean = false,
+    /** Retirer des playlists sources les entrées dont le morceau est acquis. */
+    val retirer: Boolean = true,
     val dureeMaxSansDemander: Int = 15 * 60,
     val attentesMs: List<Long> = listOf(5_000, 30_000),
 )
 
 class RecolteEnCours : Exception("Une récolte est déjà en cours")
+
+/** [resultats] : le sort de chaque vidéo. */
+data class Bilan(val resultats: Map<String, Resultat>, val retraits: BilanRetraits)
+
+/** Exécute [action] seul : deux récoltes à la fois se gêneraient. */
+fun <T> avecVerrou(donnees: File, action: () -> T): T {
+    donnees.mkdirs()
+    FileChannel.open(File(donnees, "verrou").toPath(), CREATE, WRITE).use { canal ->
+        val verrou = try { canal.tryLock() } catch (_: OverlappingFileLockException) { null }
+        (verrou ?: throw RecolteEnCours()).use { return action() }
+    }
+}
+
+fun historique(donnees: File) = Historique(File(donnees, "retraits.jsonl"))
 
 /**
  * Transforme les entrées des playlists sources en morceaux de la bibliothèque.
@@ -54,21 +71,41 @@ class Recolte(
         sources: List<PlaylistSource>,
         demander: (Question) -> Boolean,
         suivi: (titre: String, Resultat) -> Unit,
-    ): Map<String, Resultat> {
+    ): Bilan = avecVerrou(donnees) {
         attente.mkdirs()
-        FileChannel.open(File(donnees, "verrou").toPath(), CREATE, WRITE).use { canal ->
-            val verrou = try { canal.tryLock() } catch (_: OverlappingFileLockException) { null }
-            (verrou ?: throw RecolteEnCours()).use { return recolter(sources, demander, suivi) }
-        }
+        val historique = historique(donnees)
+        val retraits = Retraits(youtube, historique)
+        val resultats = retraits.use { recolter(sources, demander, suivi, historique, retraits) }
+        Bilan(resultats, retraits.bilan())
     }
 
     private fun recolter(
         sources: List<PlaylistSource>, demander: (Question) -> Boolean, suivi: (String, Resultat) -> Unit,
+        historique: Historique, retraits: Retraits,
     ): Map<String, Resultat> {
         val journal = Journal(File(donnees, "journal.jsonl"))
         val resultats = ConcurrentHashMap<String, Resultat>()
         val titres = LinkedHashMap<String, String>()
-        sources.forEach { s -> youtube.entrees(s.id).forEach { titres.putIfAbsent(it.video, it.titre) } }
+        val entrees = sources.associateWith { youtube.entrees(it.id) }
+        entrees.values.flatten().forEach { titres.putIfAbsent(it.video, it.titre) }
+
+        // Coupure entre un retrait et sa note : l'entrée n'est plus dans la playlist, donc il a eu lieu.
+        val presentes = entrees.values.flatten().map { it.id }.toSet()
+        val lues = sources.map { it.id }.toSet()
+        historique.noter(
+            historique.tous().filter { it.etat == EtatRetrait.PREVU && it.playlist.id in lues && it.entree !in presentes }
+                .map { it.copy(etat = EtatRetrait.FAIT) },
+        )
+        // Une entrée remise par l'utilisateur reste où elle est.
+        val gardees = historique.tous().mapNotNull { it.remise }.toSet()
+
+        fun retirer(video: String, fichier: File) {
+            if (!options.retirer) return
+            retraits.retirer(entrees.flatMap { (playlist, liste) ->
+                liste.filter { it.video == video && it.id !in gardees }
+                    .map { Retrait(it.id, playlist, video, it.titre, fichier.path, Instant.now()) }
+            })
+        }
 
         fun conclure(video: String, r: Resultat) {
             when (r) {
@@ -78,6 +115,11 @@ class Recolte(
             }
             resultats[video] = r
             suivi(titres.getValue(video), r)
+            when (r) {
+                is Resultat.Acquis -> retirer(video, r.fichier)
+                is Resultat.DejaAcquis -> retirer(video, r.fichier)
+                else -> {}
+            }
         }
 
         // 1. Ce que les récoltes passées ont déjà réglé.

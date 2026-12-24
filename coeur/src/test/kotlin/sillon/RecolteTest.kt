@@ -20,6 +20,8 @@ class RecolteTest {
         override fun miennes() = error("inutile ici")
         override fun entrees(playlist: String) = (videos.keys + invisibles).map { Entree("E$it", it, videos[it]?.titre ?: "Private video") }
         override fun details(videos: List<String>) = this@RecolteTest.videos.filterKeys { it in videos }
+        override fun retirer(entree: String) = error("aucun retrait attendu")
+        override fun ajouter(playlist: String, video: String) = error("inutile ici")
     }
 
     /** Le faux fichier contient sa durée ; [sort] décide du résultat de chaque essai. */
@@ -38,8 +40,8 @@ class RecolteTest {
     }
 
     private fun recolter(options: Options = Options(), demander: (Question) -> Boolean = { error("question inattendue : $it") }) =
-        Recolte(youtube, telechargeur, audio, Bibliotheque(musique), donnees, options.copy(attentesMs = listOf(0, 0)))
-            .lancer(listOf(PlaylistSource("PL", "Test")), demander) { _, _ -> }
+        Recolte(youtube, telechargeur, audio, Bibliotheque(musique), donnees, options.copy(attentesMs = listOf(0, 0), retirer = false))
+            .lancer(listOf(PlaylistSource("PL", "Test")), demander) { _, _ -> }.resultats
 
     private fun fichiers() = musique.walk().filter { it.isFile }.map { it.relativeTo(musique).path }.sorted().toList()
     private val panne = Telechargement.Rate("réseau", definitif = false)
@@ -137,7 +139,7 @@ class RecolteTest {
             override fun telecharger(videos: List<String>, dossier: File, mp3: Boolean, complet: Boolean, suivi: (String, Telechargement) -> Unit) = throw IOException("yt-dlp absent")
         }
         assertFailsWith<IOException> {
-            Recolte(youtube, casse, audio, Bibliotheque(musique), donnees).lancer(listOf(PlaylistSource("PL", "T")), { true }) { _, _ -> }
+            Recolte(youtube, casse, audio, Bibliotheque(musique), donnees, Options(retirer = false)).lancer(listOf(PlaylistSource("PL", "T")), { true }) { _, _ -> }
         }
         assertIs<Resultat.Acquis>(recolter()["a"])
     }

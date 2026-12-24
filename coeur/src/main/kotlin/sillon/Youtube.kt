@@ -23,6 +23,10 @@ interface PlaylistsYoutube {
     fun entrees(playlist: String): List<Entree>
     /** Les vidéos visibles parmi [videos] ; celles qui manquent sont privées ou supprimées. */
     fun details(videos: List<String>): Map<String, Video>
+    /** Retire une entrée ([Entree.id]). Sans effet si elle n'y est déjà plus. */
+    fun retirer(entree: String)
+    /** Ajoute une vidéo à la fin d'une playlist et rend l'identifiant de sa nouvelle entrée. */
+    fun ajouter(playlist: String, video: String): String
 }
 
 class ApiYoutube(
@@ -54,6 +58,23 @@ class ApiYoutube(
         }
     }.associateBy { it.id }
 
+    override fun retirer(entree: String) {
+        val reponse = http("$base/playlistItems?" + encoder(mapOf("id" to entree)), jeton = jeton(), methode = "DELETE")
+        if (reponse.code !in 200..299 && raison(reponse) != "playlistItemNotFound") throw erreur(reponse)
+    }
+
+    override fun ajouter(playlist: String, video: String): String {
+        val corps = buildJsonObject {
+            putJsonObject("snippet") {
+                put("playlistId", playlist)
+                putJsonObject("resourceId") { put("kind", "youtube#video"); put("videoId", video) }
+            }
+        }
+        val reponse = http("$base/playlistItems?part=snippet", json = corps, jeton = jeton())
+        if (reponse.code !in 200..299) throw erreur(reponse)
+        return reponse.json.texte("id")!!
+    }
+
     /** L'API rend 50 éléments au plus : on suit les pages jusqu'à la dernière. */
     private fun <T> pages(ressource: String, parametres: Map<String, String>, lire: (JsonObject) -> T): List<T> = buildList {
         var page: String? = null
@@ -67,15 +88,19 @@ class ApiYoutube(
     }
 
     private fun erreur(reponse: ReponseHttp): Exception {
-        val erreur = runCatching { reponse.json.objet("error") }.getOrNull()
-        val raison = ((erreur?.get("errors") as? JsonArray)?.firstOrNull() as? JsonObject)?.texte("reason")
+        val raison = raison(reponse)
         return when {
             raison == "quotaExceeded" -> QuotaEpuise()
             raison == "accessNotConfigured" -> ErreurYoutube("YouTube Data API v3 n'est pas activée dans ton projet Google Cloud")
+            raison == "videoNotFound" -> ErreurYoutube("Cette vidéo n'existe plus sur YouTube")
             raison == "playlistNotFound" -> ErreurYoutube("Playlist introuvable")
             raison == "channelNotFound" -> ErreurYoutube("Ce compte Google n'a pas de chaîne YouTube")
             reponse.code == 401 -> ConnexionRequise("Google ne reconnaît plus la connexion")
-            else -> ErreurYoutube("YouTube a répondu ${reponse.code} (${raison ?: erreur?.texte("message") ?: "sans raison"})")
+            else -> ErreurYoutube("YouTube a répondu ${reponse.code} (${raison ?: "sans raison"})")
         }
     }
+
+    private fun raison(reponse: ReponseHttp): String? = runCatching {
+        reponse.json.objet("error")!!["errors"]!!.jsonArray.first().jsonObject.texte("reason")
+    }.getOrNull()
 }
