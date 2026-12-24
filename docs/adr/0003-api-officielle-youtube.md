@@ -8,5 +8,5 @@ yt-dlp ne sait pas retirer une vidéo d'une playlist. Sillon passe par l'API You
 
 ## Consequences
 
-- L'utilisateur crée son propre projet Google Cloud, à passer « en production » : en mode test, la connexion expire au bout de 7 jours.
+- L'utilisateur crée son propre projet Google Cloud. Il reste en mode test pendant le développement : la connexion expire tous les 7 jours et doit être refaite. Le passage en production est prévu en fin de projet (issue #10).
 - Un retrait coûte 50 unités sur 10 000 par jour, soit environ 200 retraits. Au-delà, ils attendent le lendemain.
