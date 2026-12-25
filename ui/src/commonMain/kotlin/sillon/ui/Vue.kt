@@ -1,6 +1,7 @@
 package sillon.ui
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.StateFlow
 import sillon.*
@@ -20,18 +21,26 @@ interface Plateforme {
     suspend fun choisirJson(): String?
     /** Exécute [action] sans que le système suspende l'appli, même si le navigateur passe devant. */
     suspend fun <T> enFond(message: String, action: () -> T): T
+    /** Image JPEG ou PNG. */
+    fun decoder(image: ByteArray): ImageBitmap
     /** Null si le système ne propose pas de récolte quotidienne ici. */
     val programmerQuotidienne: ((Boolean) -> Unit)?
 }
 
-enum class Ecran { Playlists, Historique }
+enum class Ecran(val titre: String) {
+    Playlists("Playlists à vider"), Historique("Historique"), Propositions("Métadonnées proposées"), Reparations("Extensions à réparer"),
+    Doublons("Doublons"), Rangements("Rangement"), Retouches("Modifications faites"), Exclusions("Dossiers ignorés"),
+}
 
 /** État de l'interface. Vit aussi longtemps que l'appli, pas seulement que la fenêtre. */
-class Vue(val espace: Espace, val atelier: Atelier, val plateforme: Plateforme) {
+class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val plateforme: Plateforme) {
     private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     /** Sous-écran ouvert, ou null pour les onglets. */
     var ecran by mutableStateOf<Ecran?>(null)
+    /** Morceau dont on regarde la proposition, dans [Ecran.Propositions]. */
+    var examinee by mutableStateOf<File?>(null)
+    fun retour() { if (examinee != null) examinee = null else ecran = null }
     /** Message passager, montré une fois. */
     var message by mutableStateOf<String?>(null)
     /** Erreur, montrée jusqu'à ce que l'utilisateur l'ait vue : elle peut arriver pendant que le navigateur est devant. */
@@ -52,6 +61,10 @@ class Vue(val espace: Espace, val atelier: Atelier, val plateforme: Plateforme) 
     var cleAcoustId by mutableStateOf(false); private set
     var acoustIdRelie by mutableStateOf(false); private set
 
+    var exclusions by mutableStateOf(emptyList<String>()); private set
+    /** Dossiers de premier niveau de la bibliothèque. */
+    var dossiers by mutableStateOf(emptyList<String>()); private set
+
     init { relire() }
 
     fun relire() {
@@ -60,6 +73,7 @@ class Vue(val espace: Espace, val atelier: Atelier, val plateforme: Plateforme) 
         sources = espace.sources.toutes()
         bibliotheque = espace.bibliotheque
         reglages = espace.reglages
+        exclusions = espace.exclusions
         cleAcoustId = espace.clesAcoustId.application != null
         acoustIdRelie = espace.clesAcoustId.utilisateur != null
     }
@@ -115,6 +129,56 @@ class Vue(val espace: Espace, val atelier: Atelier, val plateforme: Plateforme) 
         retraits = lireRetraits()
         message = "« ${r.titre} » est de retour dans sa playlist"
     }
+
+    // ---- Bibliothèque
+
+    /** [long] : doit continuer écran éteint. */
+    private fun surEtabli(long: String?, action: Etabli.() -> Unit) {
+        portee.launch {
+            if (long != null) plateforme.enFond(long) { etabli.action() } else aCote { etabli.action() }
+            val s = etabli.suivi.value
+            s.erreur?.let { erreur = it }
+            s.bilan?.let { message = it }
+        }
+    }
+
+    fun relireBibliotheque() { portee.launch { aCote { etabli.relire() } } }
+    fun scanner() = surEtabli("Scan") { scanner() }
+    fun appliquerSures() = surEtabli("Écriture des métadonnées") { appliquerSures() }
+    fun reparer(abandonnerVideo: Boolean = false) = surEtabli("Réparation") { reparer(abandonnerVideo) }
+    fun chercherRangements() = surEtabli("Lecture des étiquettes") { chercherRangements() }
+    fun ranger(liste: List<Rangement>) = surEtabli("Rangement") { ranger(liste) }
+    fun annulerRetouches(liste: List<Retouche>) = surEtabli("Annulation") { annuler(liste) }
+
+    fun trancher(p: Proposition, changements: List<Changement>) {
+        portee.launch {
+            aCote { etabli.trancher(p, changements) }
+            // L'écran montre déjà le morceau suivant : un refus doit se voir.
+            val s = etabli.suivi.value
+            (s.erreur ?: s.remarques.firstOrNull())?.let { erreur = it }
+        }
+    }
+
+    fun ouvrirExclusions() {
+        ecran = Ecran.Exclusions
+        portee.launch {
+            dossiers = aCote { bibliotheque?.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith(".") }.map { it.name } }
+        }
+    }
+
+    fun exclure(dossier: String, ignore: Boolean) {
+        espace.exclusions = if (ignore) exclusions + dossier else exclusions - dossier
+        relire()
+        relireBibliotheque()
+    }
+
+    fun exclureAutre() = agir(null) {
+        val choisi = plateforme.choisirDossier()?.normalize() ?: return@agir
+        val racine = bibliotheque ?: return@agir
+        if (!choisi.startsWith(racine) || choisi == racine) erreur = "Ce dossier n'est pas dans ta bibliothèque" else exclure(choisi.relativeTo(racine).path, true)
+    }
+
+    // ---- Réglages
 
     fun regler(r: Reglages) {
         if (r.quotidienne != reglages.quotidienne) plateforme.programmerQuotidienne?.invoke(r.quotidienne)

@@ -36,9 +36,14 @@ class OutilsAndroid(private val contexte: Context) : Outils {
     )
     override val audio = Ffmpeg(Programme(listOf("$binaires/libffmpeg.so"), environnement), Programme(listOf("$binaires/libffprobe.so"), environnement))
 
-    override fun preparer(etape: (String) -> Unit): String? {
+    /** ffmpeg emprunte des bibliothèques à celles de yt-dlp : les deux se déballent ensemble. */
+    override fun preparerAudio() {
         YoutubeDL.init(contexte)
         FFmpeg.init(contexte)
+    }
+
+    override fun preparer(etape: (String) -> Unit): String? {
+        preparerAudio()
         // YouTube change souvent : on suit les versions de yt-dlp, sans interroger GitHub plus d'une fois par jour.
         val memoire = contexte.getSharedPreferences("sillon", Context.MODE_PRIVATE)
         val maintenant = System.currentTimeMillis()
@@ -53,8 +58,8 @@ class OutilsAndroid(private val contexte: Context) : Outils {
         }
     }
 
-    /** Fait apparaître le morceau dans les lecteurs de musique. */
-    override fun acquis(fichier: File) = MediaScannerConnection.scanFile(contexte, arrayOf(fichier.path), null, null)
+    /** Tient les lecteurs de musique au courant. */
+    override fun change(fichier: File) = MediaScannerConnection.scanFile(contexte, arrayOf(fichier.path), null, null)
 
     private companion object {
         const val VERIFIE = "yt-dlp vérifié"

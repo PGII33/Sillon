@@ -48,8 +48,8 @@ data class Proposition(
     private companion object { val LIES_A_L_ALBUM = setOf(Champ.PISTE, Champ.ARTISTE_ALBUM, Champ.POCHETTE) }
 }
 
-/** Résultats des scans, gardés sur disque hors de la bibliothèque. */
-class Propositions(donnees: File) {
+/** Résultats des scans, gardés sur disque hors de la bibliothèque. [concerne] : écarte les fichiers qui n'en font plus partie. */
+class Propositions(donnees: File, private val concerne: (File) -> Boolean = { true }) {
     private val lignes = LignesSures(File(donnees, "propositions.jsonl"))
     private val dossierPochettes = File(donnees, "pochettes")
     private val toutes = lignes.lire(::lire).associateByTo(LinkedHashMap()) { it.fichier }
@@ -57,10 +57,10 @@ class Propositions(donnees: File) {
     @Synchronized operator fun get(fichier: File): Proposition? = toutes[fichier]
 
     /** Celles qui ont quelque chose à proposer et valent encore. */
-    @Synchronized fun enAttente(): List<Proposition> = toutes.values.filter { it.changements.isNotEmpty() && it.aJour }
+    @Synchronized fun enAttente(): List<Proposition> = connus().filter { it.changements.isNotEmpty() }
 
     /** Morceaux qui valent encore, tous résultats confondus. */
-    @Synchronized fun connus(): List<Proposition> = toutes.values.filter { it.aJour }
+    @Synchronized fun connus(): List<Proposition> = toutes.values.filter { concerne(it.fichier) && it.aJour }
 
     /** Groupes de morceaux qui semblent être le même : même titre, même artiste, même version, durée proche. */
     fun doublons(): List<List<Proposition>> = connus().filter { !it.identite.isNullOrEmpty() }.groupBy { it.identite }.values.flatMap { memes ->
@@ -69,12 +69,12 @@ class Propositions(donnees: File) {
         groupes.filter { it.size > 1 }
     }
 
-    /** Le fichier a changé de place ou de contenu, de notre fait : ce qu'on savait de lui le suit. [restants] : ce qui reste à proposer, inchangé si nul. */
-    @Synchronized internal fun suivre(ancien: File, nouveau: File, restants: List<Changement>? = null, cible: String? = null) {
+    /** Le fichier a changé de place ou de contenu, de notre fait : ce qu'on savait de lui le suit. [restants] : ce qui reste à proposer, inchangé si nul. [revoir] : le prochain scan l'examinera de nouveau. */
+    @Synchronized internal fun suivre(ancien: File, nouveau: File, restants: List<Changement>? = null, cible: String? = null, revoir: Boolean = false) {
         val connu = toutes[ancien] ?: Proposition(ancien, 0, 0)
         noter(connu.copy(
             fichier = nouveau, taille = nouveau.length(), modifie = nouveau.lastModified(),
-            changements = restants ?: connu.changements, cible = cible,
+            changements = restants ?: connu.changements, cible = cible, retenter = revoir || connu.retenter,
         ))
     }
 
@@ -124,9 +124,10 @@ class Scan(
     private val paralleles: Int = 3,
 ) {
     /** Interrompre le fil appelant arrête le scan ; le suivant reprendra la suite. [suivi] peut venir de plusieurs fils. */
-    fun lancer(suivi: (fait: Int, total: Int, Proposition) -> Unit): BilanScan {
+    fun lancer(annoncer: (total: Int) -> Unit = {}, suivi: (fait: Int, total: Int, Proposition) -> Unit): BilanScan {
         val tous = bibliotheque.morceaux(exclusions)
         val aLire = tous.filter { f -> propositions[f].let { it == null || !it.aJour || it.retenter } }
+        annoncer(aLire.size)
         val faits = AtomicInteger()
         val fils = Executors.newFixedThreadPool(paralleles, ::FilArretable)
         try {

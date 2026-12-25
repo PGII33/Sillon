@@ -216,9 +216,9 @@ private class Scanner : Commande("scanner", "Cherche les métadonnées manquante
                 echo("[$fait/$total] ${p.fichier.relativeTo(dossier)} : ${p.note ?: p.changements.joinToString { it.champ.nom.lowercase() }.ifEmpty { "complet" }}")
             }
         }
-        val attente = propositions.enAttente().filter { it.fichier.startsWith(dossier) }
+        val attente = propositions.enAttente()
         echo("${bilan.lus} lus, ${bilan.inchanges} inchangés. ${attente.count { it.sure }} propositions sûres, ${attente.count { !it.sure }} douteuses : sillon propositions")
-        val faux = propositions.connus().count { it.cible != null && it.fichier.startsWith(dossier) }
+        val faux = propositions.connus().count { it.cible != null }
         if (faux > 0) echo("$faux fichiers ont une extension fausse ou peu lisible : sillon reparer")
         propositions.doublons().size.let { if (it > 0) echo("$it morceaux semblent en double : sillon doublons") }
         metadonnees.avis.forEach { echo("Note : $it.") }

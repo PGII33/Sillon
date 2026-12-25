@@ -1,5 +1,6 @@
 package sillon.bureau
 
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowState
@@ -26,6 +27,8 @@ private class Bureau(private val atelier: Atelier) : Plateforme {
     override suspend fun <T> enFond(message: String, action: () -> T): T = runInterruptible(Dispatchers.IO) { action() }
     override val programmerQuotidienne: ((Boolean) -> Unit)? = null
 
+    override fun decoder(image: ByteArray) = org.jetbrains.skia.Image.makeFromEncoded(image).toComposeImageBitmap()
+
     private fun choisir(titre: String, mode: Int): File? = JFileChooser().run {
         dialogTitle = titre
         fileSelectionMode = mode
@@ -35,10 +38,11 @@ private class Bureau(private val atelier: Atelier) : Plateforme {
 
 internal fun ouvrirFenetre(espace: Espace) {
     runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
-    val atelier = Atelier(espace, object : Outils {
+    val outils = object : Outils {
         override val telechargeur = YtDlp()
         override val audio = Ffmpeg()
-    })
-    val vue = Vue(espace, atelier, Bureau(atelier))
+    }
+    val atelier = Atelier(espace, outils)
+    val vue = Vue(espace, atelier, Etabli(espace, outils), Bureau(atelier))
     singleWindowApplication(WindowState(size = DpSize(760.dp, 800.dp)), title = "Sillon") { App(vue) }
 }

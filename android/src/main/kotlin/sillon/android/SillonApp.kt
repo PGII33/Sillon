@@ -7,12 +7,14 @@ import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.flow.MutableStateFlow
 import sillon.*
 import sillon.ui.Plateforme
@@ -25,8 +27,10 @@ class SillonApp : Application(), Plateforme {
         val musique = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
         Espace(File(filesDir, "config"), File(filesDir, "donnees"), parDefaut = File(musique, "Sillon"))
     }
-    val atelier by lazy { Atelier(espace, OutilsAndroid(this)) }
-    val vue by lazy { Vue(espace, atelier, this) }
+    private val outils by lazy { OutilsAndroid(this) }
+    val atelier by lazy { Atelier(espace, outils) }
+    val etabli by lazy { Etabli(espace, outils) }
+    val vue by lazy { Vue(espace, atelier, etabli, this) }
     /** L'écran visible, seul capable d'ouvrir un sélecteur de fichiers. */
     var ecran: MainActivity? = null
 
@@ -56,7 +60,12 @@ class SillonApp : Application(), Plateforme {
     }
 
     /** Sans service visible, Android gèle l'appli dès que le navigateur passe devant. */
-    override suspend fun <T> enFond(message: String, action: () -> T): T = RecolteService.garderEveille(this, message, action)
+    override suspend fun <T> enFond(message: String, action: () -> T): T {
+        ecran?.demanderNotifications()
+        return RecolteService.garderEveille(this, message, action)
+    }
+
+    override fun decoder(image: ByteArray) = BitmapFactory.decodeByteArray(image, 0, image.size).asImageBitmap()
 
     override fun ouvrir(url: String) = startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
