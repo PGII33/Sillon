@@ -6,14 +6,20 @@ import java.io.IOException
 import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Ce que porte déjà un morceau. [tags] : noms de [Champ] seulement. [image] : vraie piste vidéo, pas une pochette.
- * [extension] : celle qui correspond au contenu, quoi que dise le nom du fichier. */
-data class Lecture(val tags: Map<Champ, String>, val pochette: Boolean, val image: Boolean, val extension: String? = null)
+/**
+ * Ce que porte déjà un morceau. [tags] : noms de [Champ] seulement. [image] : vraie piste vidéo, pas une pochette.
+ * [cible] : extension que ce son devrait avoir, nulle si Sillon ne sait pas l'étiqueter. [conforme] : il l'a déjà, dans le bon conteneur.
+ */
+data class Lecture(
+    val tags: Map<Champ, String>, val pochette: Boolean, val image: Boolean, val cible: String? = null, val conforme: Boolean = true,
+)
 
 /** Les métadonnées que Sillon sait proposer. [cle] : nom chez ffmpeg. */
 enum class Champ(val cle: String, val nom: String) {
     TITRE("title", "Titre"), ARTISTE("artist", "Artiste"), ARTISTE_ALBUM("album_artist", "Artiste de l'album"), ALBUM("album", "Album"),
-    ANNEE("date", "Année"), PISTE("track", "Piste"), GENRE("genre", "Genre"), PAROLES("lyrics", "Paroles"), POCHETTE("", "Pochette"),
+    ANNEE("date", "Année"), PISTE("track", "Piste"), GENRE("genre", "Genre"), PAROLES("lyrics", "Paroles"), POCHETTE("", "Pochette");
+
+    internal companion object { /** Ceux qui décident de la place du fichier. */ val RANGEMENT = setOf(TITRE, ARTISTE, ARTISTE_ALBUM, ALBUM, PISTE) }
 }
 
 /** [avant] nul : le champ est vide. Pour la pochette, [apres] est le nom d'un fichier gardé par [Propositions]. */
@@ -28,6 +34,10 @@ data class Changement(val champ: Champ, val avant: String?, val apres: String) {
 data class Proposition(
     val fichier: File, val taille: Long, val modifie: Long, val sure: Boolean = false,
     val changements: List<Changement> = emptyList(), val note: String? = null, val retenter: Boolean = false,
+    /** Pour repérer les doublons : titre et artiste comparables, durée en secondes. */
+    val identite: String? = null, val duree: Int = 0,
+    /** Extension que le fichier devrait avoir, si la sienne est fausse. */
+    val cible: String? = null,
 ) {
     /** Le fichier n'a pas changé depuis le scan. */
     val aJour: Boolean get() = fichier.length() == taille && fichier.lastModified() == modifie
@@ -49,6 +59,25 @@ class Propositions(donnees: File) {
     /** Celles qui ont quelque chose à proposer et valent encore. */
     @Synchronized fun enAttente(): List<Proposition> = toutes.values.filter { it.changements.isNotEmpty() && it.aJour }
 
+    /** Morceaux qui valent encore, tous résultats confondus. */
+    @Synchronized fun connus(): List<Proposition> = toutes.values.filter { it.aJour }
+
+    /** Groupes de morceaux qui semblent être le même : même titre, même artiste, même version, durée proche. */
+    fun doublons(): List<List<Proposition>> = connus().filter { !it.identite.isNullOrEmpty() }.groupBy { it.identite }.values.flatMap { memes ->
+        val groupes = ArrayList<MutableList<Proposition>>()
+        memes.sortedBy { it.duree }.forEach { p -> groupes.lastOrNull()?.takeIf { p.duree - it.last().duree <= 3 }?.add(p) ?: groupes.add(mutableListOf(p)) }
+        groupes.filter { it.size > 1 }
+    }
+
+    /** Le fichier a changé de place ou de contenu, de notre fait : ce qu'on savait de lui le suit. [restants] : ce qui reste à proposer, inchangé si nul. */
+    @Synchronized internal fun suivre(ancien: File, nouveau: File, restants: List<Changement>? = null, cible: String? = null) {
+        val connu = toutes[ancien] ?: Proposition(ancien, 0, 0)
+        noter(connu.copy(
+            fichier = nouveau, taille = nouveau.length(), modifie = nouveau.lastModified(),
+            changements = restants ?: connu.changements, cible = cible,
+        ))
+    }
+
     @Synchronized fun noter(p: Proposition) { lignes.ajouter(listOf(ecrire(p))); toutes[p.fichier] = p }
 
     fun pochette(c: Changement) = File(dossierPochettes, c.apres)
@@ -69,6 +98,8 @@ class Propositions(donnees: File) {
         if (p.sure) put("sure", true)
         if (p.retenter) put("retenter", true)
         p.note?.let { put("note", it) }
+        p.identite?.let { put("identite", it); put("duree", p.duree) }
+        p.cible?.let { put("cible", it) }
         putJsonArray("changements") {
             p.changements.forEach { c -> addJsonObject { put("champ", c.champ.name); c.avant?.let { put("avant", it) }; put("apres", c.apres) } }
         }
@@ -77,7 +108,7 @@ class Propositions(donnees: File) {
     private fun lire(o: JsonObject) = Proposition(
         File(o.texte("fichier")!!), o.texte("taille")!!.toLong(), o.texte("modifie")!!.toLong(), o.texte("sure") == "true",
         o.liste("changements").map { Changement(Champ.valueOf(it.texte("champ")!!), it.texte("avant"), it.texte("apres")!!) },
-        o.texte("note"), o.texte("retenter") == "true",
+        o.texte("note"), o.texte("retenter") == "true", o.texte("identite"), o.texte("duree")?.toInt() ?: 0, o.texte("cible"),
     )
 }
 
@@ -118,8 +149,13 @@ class Scan(
         val lecture = audio.lire(f)
         val ecoute = audio.ecouter(f)
         if (lecture == null || ecoute == null) return vierge.copy(note = "Fichier illisible ou abîmé")
-        val trouvee = chercheur.examiner(identite(f, lecture, ecoute), ecoute)
-        val fiche = trouvee?.fiche ?: return vierge.copy(note = "Morceau non reconnu", retenter = trouvee?.panne == true)
+        val video = identite(f, lecture, ecoute)
+        val trouvee = chercheur.examiner(video, ecoute)
+        val base = vierge.copy(
+            identite = pourDoublons(deduire(video.titre, "").let { if (lecture.tags[Champ.ARTISTE] == null && artisteDuNom(f) == null) it.copy(artiste = ARTISTE_INCONNU) else it }, trouvee),
+            duree = video.duree, cible = lecture.cible.takeUnless { lecture.conforme },
+        )
+        val fiche = trouvee?.fiche ?: return base.copy(note = "Morceau non reconnu", retenter = trouvee?.panne == true)
         val nouveaux = buildMap {
             fiche.tags().forEach { (cle, valeur) -> Champ.entries.find { it.cle == cle }?.let { put(it, valeur) } }
             if (!lecture.pochette) fiche.pochette?.let { put(Champ.POCHETTE, propositions.garderPochette(it)) }
@@ -128,18 +164,31 @@ class Scan(
             val avant = lecture.tags[champ]
             Changement(champ, avant, apres).takeUnless { avant != null && equivalents(champ, avant, apres) }
         }
-        return vierge.copy(sure = trouvee.sure, changements = changements, retenter = trouvee.panne)
+        return base.copy(sure = trouvee.sure, changements = changements, retenter = trouvee.panne)
+    }
+
+    /** Une correspondance douteuse ne sert que si l'artiste manque et que le titre est le même : le nom d'un dossier n'est pas une preuve. */
+    private fun pourDoublons(deduit: TitreArtiste, trouvee: Trouvaille?): String {
+        val trouve = trouvee?.fiche?.takeIf { trouvee.sure || deduit.artiste == ARTISTE_INCONNU && memeNom(it.titre, deduit.titre) }
+        return identiteComparable(trouve?.let { TitreArtiste(it.titre, it.artiste) } ?: deduit)
     }
 
     /** Le morceau présenté comme une vidéo, pour chercher avec les mêmes règles que la récolte. */
     private fun identite(f: File, l: Lecture, e: Ecoute): Video {
-        val relatif = f.relativeTo(bibliotheque.dossier).invariantSeparatorsPath.split('/')
-        // Numéro de piste : « 03 », « 3. », ou tout nombre dans un dossier d'album. « 99 Luftballons » garde le sien.
-        val numero = if (relatif.size > 2) """^\d{1,3}[ ._-]+(?=\D)""" else """^(0\d[ ._-]+|\d{1,3}\s?[._-]\s*)(?=\D)"""
-        val nom = f.nameWithoutExtension.replace(Regex(numero), "").replace('_', ' ')
-        val deduit = deduire(nom, "")
-        val artiste = l.tags[Champ.ARTISTE] ?: deduit.artiste.takeIf { it != ARTISTE_INCONNU } ?: relatif.first().takeIf { relatif.size > 1 }.orEmpty()
+        val relatif = chemin(f)
+        val deduit = nomDeduit(f)
+        val artiste = l.tags[Champ.ARTISTE] ?: artisteDuNom(f) ?: relatif.first().takeIf { relatif.size > 1 }.orEmpty()
         return Video("", listOf(artiste, l.tags[Champ.TITRE] ?: deduit.titre).filter { it.isNotEmpty() }.joinToString(" - "), "", Math.round(e.duree).toInt())
+    }
+
+    private fun chemin(f: File) = f.relativeTo(bibliotheque.dossier).invariantSeparatorsPath.split('/')
+
+    private fun artisteDuNom(f: File) = nomDeduit(f).artiste.takeIf { it != ARTISTE_INCONNU }
+
+    private fun nomDeduit(f: File): TitreArtiste {
+        // Numéro de piste : « 03 », « 3. », ou tout nombre dans un dossier d'album. « 99 Luftballons » garde le sien.
+        val numero = if (chemin(f).size > 2) """^\d{1,3}[ ._-]+(?=\D)""" else """^(0\d[ ._-]+|\d{1,3}\s?[._-]\s*)(?=\D)"""
+        return deduire(f.nameWithoutExtension.replace(Regex(numero), "").replace('_', ' '), "")
     }
 
     /** Différences sans intérêt : casse, accents, date complète ou « 4/12 ». */

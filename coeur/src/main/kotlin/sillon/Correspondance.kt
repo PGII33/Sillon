@@ -60,3 +60,10 @@ internal class Correspondance(private val video: Video) {
 
 /** Même œuvre, à la casse et aux crochets près. */
 internal fun memeNom(a: String, b: String) = noyau(a) == noyau(b)
+
+/** Même valeur pour deux copies du même morceau, différente pour un remix ou un live. Les invités ne comptent pas. */
+internal fun identiteComparable(m: TitreArtiste): String {
+    val titre = noyau(m.titre)
+    val artiste = mots(m.artiste.replace(INVITE, "").split(Regex("""\s*[&,]\s*|\s+(x|vs)\s+""")).first()).replace(" ", "")
+    return if (titre.isEmpty() || artiste.isEmpty() || m.artiste == ARTISTE_INCONNU) "" else "$artiste $titre"
+}

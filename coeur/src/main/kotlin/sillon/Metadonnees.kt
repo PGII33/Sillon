@@ -94,9 +94,9 @@ class Metadonnees(
         val annees = (sorties.map { it.date } + premiere.orEmpty()).mapNotNull { it.take(4).toIntOrNull() }
     }
 
-    private fun rang(type: String?, secondaires: Boolean, artiste: String) = when {
+    private fun rang(type: String?, secondaires: Boolean, artiste: String, album: String) = when {
         artiste == "Various Artists" -> 5
-        secondaires -> COMPILATION
+        secondaires || RECUEIL.containsMatchIn(album) -> COMPILATION
         else -> when (type?.lowercase()) { "album" -> 0; "ep" -> 1; "single" -> 2; else -> 3 }
     }
 
@@ -134,7 +134,7 @@ class Metadonnees(
         val premiere = groupe.liste("releases").minByOrNull { date(it).ifEmpty { "9999" } }
         return Sortie(
             groupe.texte("title")!!, artiste, groupe.texte("id")!!,
-            rang(groupe.texte("type"), groupe["secondarytypes"] != null, artiste), premiere?.let(::date).orEmpty(),
+            rang(groupe.texte("type"), groupe["secondarytypes"] != null, artiste, groupe.texte("title")!!), premiere?.let(::date).orEmpty(),
             premiere?.liste("mediums")?.firstOrNull()?.liste("tracks")?.firstOrNull()?.texte("position")?.toIntOrNull(),
         )
     }
@@ -161,7 +161,7 @@ class Metadonnees(
                 val artiste = nomComplet(s.liste("artist-credit")).ifEmpty { candidat.artistes.first() }
                 Sortie(
                     s.texte("title")!!, artiste, groupe?.texte("id").orEmpty(),
-                    rang(groupe?.texte("primary-type"), !(groupe?.get("secondary-types") as? JsonArray).isNullOrEmpty(), artiste), s.texte("date").orEmpty(),
+                    rang(groupe?.texte("primary-type"), !(groupe?.get("secondary-types") as? JsonArray).isNullOrEmpty(), artiste, s.texte("title")!!), s.texte("date").orEmpty(),
                     s.liste("media").firstOrNull()?.liste("track")?.firstOrNull()?.texte("number")?.toIntOrNull(),
                 )
             }, r.texte("first-release-date"))
@@ -206,7 +206,7 @@ class Metadonnees(
     private fun albumDeezer(piste: JsonObject) = deezer.json("${adresses.deezer}/album/${piste.objet("album")!!.texte("id")}")
     private fun genre(album: JsonObject) = album.objet("genres")?.liste("data")?.firstOrNull()?.texte("name")
     private fun rangDeezer(album: JsonObject) =
-        rang(album.texte("record_type"), album.texte("record_type") == "compile", album.objet("artist")?.texte("name").orEmpty())
+        rang(album.texte("record_type"), album.texte("record_type") == "compile", album.objet("artist")?.texte("name").orEmpty(), album.texte("title").orEmpty())
 
     // ---- LRCLIB
 
@@ -222,6 +222,8 @@ class Metadonnees(
     private companion object {
         const val COMPILATION = 4
         const val SCORE_SUR = 0.85
+        /** Recueils que MusicBrainz et Deezer rangent parfois parmi les albums. */
+        val RECUEIL = Regex("""\b(setlist|playlist|best of|greatest hits)\b""", RegexOption.IGNORE_CASE)
         val PREFERENCE = compareBy<Sortie>({ it.rang }, { it.date.ifEmpty { "9999" } }, { it.piste == null })
     }
 }

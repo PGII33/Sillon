@@ -8,10 +8,10 @@ import java.time.Instant
 
 enum class EtatRetouche { PREVUE, FAITE, ANNULEE }
 
-/** Métadonnées écrites dans [fichier]. [avant] et [apres] : empreintes du fichier entier, pour ne jamais écraser autre chose. */
+/** Ce qui a été fait à [fichier], devenu [vers]. Sans [champs], il a seulement changé de nom ou de conteneur. [avant] et [apres] : empreintes du fichier entier, pour ne jamais écraser autre chose. */
 data class Retouche(
     val id: String, val fichier: File, val date: Instant, val champs: List<Champ>,
-    val avant: String, val apres: String, val modifieAvant: Long, val etat: EtatRetouche,
+    val avant: String, val apres: String, val modifieAvant: Long, val etat: EtatRetouche, val vers: File = fichier,
 )
 
 /** Raison, affichable telle quelle, de ne pas toucher un fichier. */
@@ -26,19 +26,25 @@ class Retouches(
 ) {
     private val attente = File(donnees, "attente")
     private val sauvegardes = File(donnees, "sauvegardes")
+    private val journal = Journal(File(donnees, "journal.jsonl"))
     private val lignes = LignesSures(File(donnees, "retouches.jsonl"))
     private val toutes = lignes.lire {
         Retouche(
             it.texte("id")!!, File(it.texte("fichier")!!), Instant.parse(it.texte("date")!!),
             it["champs"]!!.jsonArray.map { c -> Champ.valueOf(c.jsonPrimitive.content) },
             it.texte("avant")!!, it.texte("apres")!!, it.texte("modifieAvant")!!.toLong(), EtatRetouche.valueOf(it.texte("etat")!!),
+            File(it.texte("vers") ?: it.texte("fichier")!!),
         )
     }.associateByTo(LinkedHashMap()) { it.id }
 
     init {
         // Coupure entre la sauvegarde et sa note : le fichier dit si la retouche a eu lieu.
         toutes.values.filter { it.etat == EtatRetouche.PREVUE }.forEach {
-            if (it.fichier.exists() && empreinteSure(it.fichier.readBytes()) == it.apres) noter(it.copy(etat = EtatRetouche.FAITE)) else oublier(it)
+            if (it.vers.exists() && empreinteSure(it.vers.readBytes()) == it.apres) {
+                if (it.vers != it.fichier && it.fichier.exists() && empreinteSure(it.fichier.readBytes()) == it.avant) it.fichier.delete()
+                noter(it.copy(etat = EtatRetouche.FAITE))
+                suivre(it.fichier, it.vers, restants(it.fichier, it.champs))
+            } else oublier(it)
         }
         toutes.values.filter { Duration.between(it.date, maintenant()) > CONSERVATION }.forEach(::oublier)
         // Sauvegarde écrite juste avant une coupure, jamais notée.
@@ -48,13 +54,13 @@ class Retouches(
     /** Celles qu'on peut encore annuler, de la plus récente à la plus ancienne. */
     @Synchronized fun annulables(): List<Retouche> = toutes.values.filter { it.etat == EtatRetouche.FAITE && File(sauvegardes, it.id).exists() }.reversed()
 
-    /** Écrit [changements] dans le fichier de [p]. Le son n'est ni réencodé ni touché. */
-    @Synchronized fun appliquer(p: Proposition, changements: List<Changement> = p.changements.filter(p::coche)): Retouche {
+    /** Écrit [changements] dans le fichier de [p]. Le son n'est ni réencodé ni touché. [garderReste] : ce qui n'est pas appliqué reste proposé, au lieu d'être écarté. */
+    @Synchronized fun appliquer(p: Proposition, changements: List<Changement> = p.changements.filter(p::coche), garderReste: Boolean = false): Retouche {
         val fichier = p.fichier
         if (changements.isEmpty()) throw RetoucheRefusee("Rien à appliquer")
         if (!p.aJour) throw RetoucheRefusee("${fichier.name} a changé depuis le scan")
-        val vraie = audio.lire(fichier)?.extension
-        if (vraie != null && vraie != fichier.extension.lowercase()) throw RetoucheRefusee("${fichier.name} n'est pas un vrai .${fichier.extension} mais un .$vraie")
+        val lecture = audio.lire(fichier) ?: throw RetoucheRefusee("${fichier.name} est illisible")
+        if (lecture.cible != null && !lecture.conforme) throw RetoucheRefusee("${fichier.name} n'est pas un vrai .${fichier.extension} : répare-le d'abord")
         if (fichier.extension.lowercase() !in FORMATS) throw RetoucheRefusee("Les fichiers .${fichier.extension} ne peuvent pas recevoir ces métadonnées")
         attente.mkdirs()
         val nouveau = File(attente, "retouche.${fichier.extension.lowercase()}")
@@ -63,39 +69,106 @@ class Retouches(
             val pochette = changements.find { it.champ == Champ.POCHETTE }?.let { propositions.pochette(it).readBytes() }
             audio.modifier(fichier, nouveau, textes, pochette)
             verifier(fichier, nouveau, changements)
-            val original = fichier.readBytes()
-            val octets = nouveau.readBytes()
-            val r = Retouche(
-                maintenant().toEpochMilli().toString(36) + "-" + empreinteTexte(fichier.path.toByteArray()).take(6), fichier, maintenant(),
-                changements.map { it.champ }, empreinteSure(original), empreinteSure(octets), fichier.lastModified(), EtatRetouche.PREVUE,
-            )
-            sauvegardes.mkdirs()
-            Difference.ecrire(File(sauvegardes, r.id), original, octets)
-            noter(r)
-            bibliotheque.ranger(nouveau, fichier)
-            return r.copy(etat = EtatRetouche.FAITE).also { noter(it); classer(fichier) }
+            return remplacer(fichier, nouveau, fichier, changements.map { it.champ }, if (garderReste) p.changements - changements.toSet() else emptyList())
         } finally { nouveau.delete() }
+    }
+
+    /**
+     * Donne à un faux « .mp3 » (ou à un « .webm ») l'extension et le conteneur de son vrai format, sans réencoder.
+     * [abandonnerImage] : accepter de perdre la vidéo qu'il contient.
+     */
+    @Synchronized fun reparer(fichier: File, abandonnerImage: Boolean = false): Retouche {
+        val lecture = audio.lire(fichier) ?: throw RetoucheRefusee("${fichier.name} est illisible")
+        val cible = lecture.cible ?: throw RetoucheRefusee("Sillon ne connaît pas le format de ${fichier.name}")
+        if (lecture.conforme) throw RetoucheRefusee("${fichier.name} n'a pas besoin de réparation")
+        if (lecture.image && !abandonnerImage) throw RetoucheRefusee("${fichier.name} contient une vidéo, qui serait perdue")
+        attente.mkdirs()
+        val nouveau = File(attente, "retouche.$cible")
+        try {
+            audio.modifier(fichier, nouveau, emptyMap(), null)
+            verifier(fichier, nouveau, emptyList())
+            return remplacer(fichier, nouveau, bibliotheque.voisin(fichier, cible))
+        } finally { nouveau.delete() }
+    }
+
+    /**
+     * Où ce morceau irait selon le rangement de Sillon. Null s'il y est déjà, ou si ses étiquettes ne sont pas fiables :
+     * proposition encore à trancher, ou artiste jamais confirmé (souvent le nom d'une chaîne) et pas d'album.
+     */
+    fun placeIdeale(fichier: File, reservees: Set<String> = emptySet()): File? {
+        val connu = propositions[fichier]?.takeIf { it.aJour }
+        if (connu != null && connu.changements.any { it.champ in Champ.RANGEMENT }) return null
+        val tags = audio.lire(fichier)?.tags ?: return null
+        if (tags[Champ.ALBUM] == null && (connu == null || connu.note != null)) return null
+        val fiche = Fiche(
+            tags[Champ.TITRE] ?: return null, tags[Champ.ARTISTE] ?: return null, tags[Champ.ARTISTE_ALBUM], tags[Champ.ALBUM],
+            piste = tags[Champ.PISTE]?.substringBefore('/')?.trim()?.toIntOrNull(),
+        )
+        return bibliotheque.place(fiche, fichier.extension.lowercase(), reservees, sauf = fichier).takeIf { mots(it.path) != mots(fichier.path) }
+    }
+
+    /** Change un morceau de place, sans toucher à son contenu. */
+    @Synchronized fun deplacer(fichier: File, vers: File): Retouche {
+        if (vers.exists()) throw RetoucheRefusee("${vers.name} existe déjà")
+        return remplacer(fichier, fichier, vers)
+    }
+
+    /** Sauvegarde, note, écrit [contenu] dans [vers], puis seulement efface l'ancien fichier s'il a changé de nom. */
+    private fun remplacer(fichier: File, contenu: File, vers: File, champs: List<Champ> = emptyList(), restants: List<Changement>? = null): Retouche {
+        val original = fichier.readBytes()
+        val octets = contenu.readBytes()
+        val r = Retouche(
+            maintenant().toEpochMilli().toString(36) + "-" + empreinteTexte("${fichier.path} ${toutes.size}".toByteArray()).take(6), fichier, maintenant(),
+            champs, empreinteSure(original), empreinteSure(octets), fichier.lastModified(), EtatRetouche.PREVUE, vers,
+        )
+        sauvegardes.mkdirs()
+        Difference.ecrire(File(sauvegardes, r.id), original, octets)
+        noter(r)
+        bibliotheque.ranger(contenu, vers, modele = fichier)
+        if (vers != fichier) {
+            if (empreinteSure(vers.readBytes()) != r.apres) throw IOException("la copie de ${fichier.name} est abîmée, l'original est resté en place")
+            // Un déplacement ne change pas la date du morceau.
+            if (r.avant == r.apres) vers.setLastModified(r.modifieAvant)
+            fichier.delete()
+        }
+        return r.copy(etat = EtatRetouche.FAITE).also { noter(it); suivre(fichier, vers, restants) }
+    }
+
+    /** Après une coupure, on ne sait plus ce que l'utilisateur a écarté : tout ce qui n'est pas écrit reste proposé. */
+    private fun restants(fichier: File, champs: List<Champ>) = propositions[fichier]?.changements?.filter { it.champ !in champs }
+
+    private fun suivre(ancien: File, nouveau: File, restants: List<Changement>? = null, cible: String? = null) {
+        propositions.suivre(ancien, nouveau, restants, cible)
+        if (ancien == nouveau) return
+        journal.deplacer(ancien.path, nouveau.path)
+        val paroles = File(ancien.path.removeSuffix(ancien.extension) + "lrc")
+        if (paroles.exists()) paroles.renameTo(File(nouveau.path.removeSuffix(nouveau.extension) + "lrc"))
+        // Sans effet sur un dossier qui contient encore quelque chose.
+        generateSequence(ancien.parentFile) { it.parentFile }.takeWhile { it != bibliotheque.dossier && it.startsWith(bibliotheque.dossier) }.all { it.delete() }
     }
 
     /** Rend le fichier exactement comme avant la retouche. */
     @Synchronized fun annuler(r: Retouche) {
-        val actuel = if (r.fichier.exists()) r.fichier.readBytes() else throw RetoucheRefusee("${r.fichier.name} n'est plus là")
-        if (empreinteSure(actuel) != r.apres) throw RetoucheRefusee("${r.fichier.name} a changé depuis cette modification")
+        val actuel = if (r.vers.exists()) r.vers.readBytes() else throw RetoucheRefusee("${r.vers.name} n'est plus là")
+        if (r.vers != r.fichier && r.fichier.exists()) throw RetoucheRefusee("${r.fichier.name} existe de nouveau")
+        if (empreinteSure(actuel) != r.apres) throw RetoucheRefusee("${r.vers.name} a changé depuis cette modification")
         val original = Difference.lire(File(sauvegardes, r.id), actuel)
         if (empreinteSure(original) != r.avant) throw RetoucheRefusee("La sauvegarde de ${r.fichier.name} est abîmée")
         attente.mkdirs()
         val temporaire = File(attente, "annulation")
         try {
             temporaire.writeBytes(original)
-            bibliotheque.ranger(temporaire, r.fichier)
+            bibliotheque.ranger(temporaire, r.fichier, modele = r.vers)
         } finally { temporaire.delete() }
         r.fichier.setLastModified(r.modifieAvant)
+        if (r.vers != r.fichier) r.vers.delete()
         oublier(r)
-        classer(r.fichier)
+        // Rendu à sa fausse extension, il reste à réparer.
+        suivre(r.vers, r.fichier, if (r.champs.isEmpty()) null else emptyList(), cible = r.vers.extension.takeIf { r.vers != r.fichier && it != r.fichier.extension })
     }
 
     /** L'utilisateur a tranché : on ne lui repropose rien tant que le fichier ne change pas. */
-    fun classer(fichier: File) = propositions.noter(Proposition(fichier, fichier.length(), fichier.lastModified()))
+    fun classer(fichier: File) = propositions.suivre(fichier, fichier, emptyList(), cible = propositions[fichier]?.cible)
 
     private fun verifier(ancien: File, nouveau: File, changements: List<Changement>) {
         if (audio.sceau(ancien).let { it == null || it != audio.sceau(nouveau) }) throw IOException("le son de ${ancien.name} aurait changé, rien n'a été modifié")
@@ -111,6 +184,7 @@ class Retouches(
             put("id", r.id); put("fichier", r.fichier.path); put("date", r.date.toString())
             putJsonArray("champs") { r.champs.forEach { add(it.name) } }
             put("avant", r.avant); put("apres", r.apres); put("modifieAvant", r.modifieAvant); put("etat", r.etat.name)
+            if (r.vers != r.fichier) put("vers", r.vers.path)
         }))
         toutes[r.id] = r
     }
