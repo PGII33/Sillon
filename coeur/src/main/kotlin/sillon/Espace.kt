@@ -69,7 +69,12 @@ class Espace(private val config: File, val donnees: File, private val parDefaut:
         get() = fichierExclusions.takeIf { it.exists() }?.readLines()?.filter { it.isNotBlank() }.orEmpty()
         set(liste) { config.mkdirs(); fichierExclusions.writeText(liste.distinct().sorted().joinToString("") { "$it\n" }) }
 
-    fun propositions() = Propositions(donnees)
+    /** Celles des morceaux de la bibliothèque, hors dossiers exclus. */
+    fun propositions(): Propositions {
+        val dossier = bibliotheque
+        val exclus = dossier?.let { d -> exclusions.map { File(d, it).normalize() } }.orEmpty()
+        return Propositions(donnees) { f -> dossier != null && f.startsWith(dossier) && exclus.none(f::startsWith) }
+    }
     fun retouches(bibliotheque: Bibliotheque, audio: OutilsAudio, propositions: Propositions) = Retouches(donnees, bibliotheque, audio, propositions)
 
     // ---- Réglages

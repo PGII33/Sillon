@@ -15,7 +15,10 @@ data class Retouche(
 )
 
 /** Raison, affichable telle quelle, de ne pas toucher un fichier. */
-class RetoucheRefusee(message: String) : Exception(message)
+open class RetoucheRefusee(message: String) : Exception(message)
+
+/** Réparer ce fichier ferait perdre la vidéo qu'il contient. */
+class VideoPerdue(fichier: File) : RetoucheRefusee("${fichier.name} contient une vidéo, qui serait perdue")
 
 /**
  * Applique les propositions validées, et garde de quoi rendre chaque fichier à l'octet près pendant [CONSERVATION].
@@ -81,7 +84,7 @@ class Retouches(
         val lecture = audio.lire(fichier) ?: throw RetoucheRefusee("${fichier.name} est illisible")
         val cible = lecture.cible ?: throw RetoucheRefusee("Sillon ne connaît pas le format de ${fichier.name}")
         if (lecture.conforme) throw RetoucheRefusee("${fichier.name} n'a pas besoin de réparation")
-        if (lecture.image && !abandonnerImage) throw RetoucheRefusee("${fichier.name} contient une vidéo, qui serait perdue")
+        if (lecture.image && !abandonnerImage) throw VideoPerdue(fichier)
         attente.mkdirs()
         val nouveau = File(attente, "retouche.$cible")
         try {
@@ -137,8 +140,8 @@ class Retouches(
     /** Après une coupure, on ne sait plus ce que l'utilisateur a écarté : tout ce qui n'est pas écrit reste proposé. */
     private fun restants(fichier: File, champs: List<Champ>) = propositions[fichier]?.changements?.filter { it.champ !in champs }
 
-    private fun suivre(ancien: File, nouveau: File, restants: List<Changement>? = null, cible: String? = null) {
-        propositions.suivre(ancien, nouveau, restants, cible)
+    private fun suivre(ancien: File, nouveau: File, restants: List<Changement>? = null, cible: String? = null, revoir: Boolean = false) {
+        propositions.suivre(ancien, nouveau, restants, cible, revoir)
         if (ancien == nouveau) return
         journal.deplacer(ancien.path, nouveau.path)
         val paroles = File(ancien.path.removeSuffix(ancien.extension) + "lrc")
@@ -163,8 +166,11 @@ class Retouches(
         r.fichier.setLastModified(r.modifieAvant)
         if (r.vers != r.fichier) r.vers.delete()
         oublier(r)
-        // Rendu à sa fausse extension, il reste à réparer.
-        suivre(r.vers, r.fichier, if (r.champs.isEmpty()) null else emptyList(), cible = r.vers.extension.takeIf { r.vers != r.fichier && it != r.fichier.extension })
+        // Rendu à sa fausse extension, il reste à réparer. Ses métadonnées seront reproposées par un nouveau scan, pas dans la foulée.
+        suivre(
+            r.vers, r.fichier, if (r.champs.isEmpty()) null else emptyList(),
+            cible = r.vers.extension.takeIf { r.vers != r.fichier && it != r.fichier.extension }, revoir = r.champs.isNotEmpty(),
+        )
     }
 
     /** L'utilisateur a tranché : on ne lui repropose rien tant que le fichier ne change pas. */

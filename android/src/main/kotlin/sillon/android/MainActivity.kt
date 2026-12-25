@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            BackHandler(enabled = app.vue.ecran != null) { app.vue.ecran = null }
+            BackHandler(enabled = app.vue.ecran != null) { app.vue.retour() }
             val sombre = isSystemInDarkTheme()
             App(
                 app.vue,

@@ -9,11 +9,10 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
 import kotlinx.coroutines.*
-import sillon.Suivi
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
-/** Garde l'appli active, écran éteint compris, pendant une récolte ou une connexion par le navigateur. */
+/** Garde l'appli active, écran éteint compris, pendant une récolte, un travail sur la bibliothèque ou une connexion par le navigateur. */
 class RecolteService : Service() {
     private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val app get() = application as SillonApp
@@ -25,19 +24,31 @@ class RecolteService : Service() {
         montrer(intent?.getStringExtra(MESSAGE) ?: "Récolte")
         when {
             intent == null -> arreterSiInutile()
-            intent.action == ARRETER -> { app.atelier.arreter(); arreterSiInutile() }
+            intent.action == ARRETER -> { app.atelier.arreter(); app.etabli.arreter(); arreterSiInutile() }
             // Le travail tourne ailleurs, le service ne fait que tenir l'appli éveillée.
-            intent.hasExtra(MESSAGE) -> arreterSiInutile()
+            intent.hasExtra(MESSAGE) -> { suivreEtabli(); arreterSiInutile() }
             !recolte -> recolter(intent.getBooleanExtra(TOUT_REESSAYER, false))
         }
         return START_NOT_STICKY
     }
 
+    private var etabli: Job? = null
+    private fun suivreEtabli() {
+        if (etabli == null) etabli = portee.launch {
+            app.etabli.suivi.collect { s ->
+                val travail = s.travail
+                if (travail != null && !recolte && enAttente.get() > 0) {
+                    montrer(s.total?.let { "$travail : ${s.fait} sur $it" } ?: travail, Progres(s.fait, s.total))
+                    delay(500)
+                }
+            }
+        }
+    }
+
     private fun recolter(toutReessayer: Boolean) {
         recolte = true
-        val verrou = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sillon:recolte")
-        verrou.acquire(DUREE_MAX)
-        val notification = portee.launch { app.atelier.suivi.collect { if (it.enCours) montrer(resume(it), it); delay(500) } }
+        val verrou = tenirEveille(this)
+        val notification = portee.launch { app.atelier.suivi.collect { if (it.enCours) montrer(resume(it), Progres(it.sorts.size, it.total.takeIf { _ -> it.etape == null })); delay(500) } }
         thread(name = "récolte") {
             try { app.atelier.recolter(toutReessayer = toutReessayer) } finally {
                 if (verrou.isHeld) verrou.release()
@@ -51,26 +62,27 @@ class RecolteService : Service() {
     }
 
     /** Android 15 limite ces services à 6 heures par jour. La prochaine récolte reprendra la suite. */
-    override fun onTimeout(startId: Int, fgsType: Int) { app.atelier.arreter(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+    override fun onTimeout(startId: Int, fgsType: Int) { app.atelier.arreter(); app.etabli.arreter(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
 
     override fun onDestroy() { portee.cancel(); super.onDestroy() }
 
-    private fun montrer(texte: String, suivi: Suivi? = null) {
+    private class Progres(val fait: Int, val total: Int?)
+
+    private fun montrer(texte: String, progres: Progres? = null) {
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CANAL, "Travail en cours", NotificationManager.IMPORTANCE_LOW))
         val ouvrir = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CANAL).setSmallIcon(R.drawable.notification).setContentTitle(texte)
             .setContentIntent(ouvrir).setOngoing(true).setOnlyAlertOnce(true)
-        if (suivi != null) {
-            val total = suivi.total
-            notification.setProgress(total ?: 0, suivi.sorts.size, total == null || suivi.etape != null)
+        if (progres != null) {
+            notification.setProgress(progres.total ?: 0, progres.fait, progres.total == null)
             val arreter = PendingIntent.getService(this, 1, Intent(this, RecolteService::class.java).setAction(ARRETER), PendingIntent.FLAG_IMMUTABLE)
             notification.addAction(Notification.Action.Builder(null, "Arrêter", arreter).build())
         }
         startForeground(1, notification.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }
 
-    private fun resume(s: Suivi) = when {
+    private fun resume(s: sillon.Suivi) = when {
         s.question != null -> "Une vidéo attend ton avis"
         s.etape != null -> s.etape!!
         else -> "${s.sorts.size} sur ${s.total}"
@@ -84,13 +96,19 @@ class RecolteService : Service() {
         private const val DUREE_MAX = 6 * 60 * 60_000L
         private val enAttente = AtomicInteger()
 
+        /** Écran éteint, le processeur s'arrêterait sans ce verrou, même avec un service visible. */
+        private fun tenirEveille(contexte: Context) = contexte.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sillon:travail").apply { setReferenceCounted(false); acquire(DUREE_MAX) }
+
         suspend fun <T> garderEveille(contexte: Context, message: String, action: () -> T): T {
             enAttente.incrementAndGet()
             fun prevenir() = contexte.startForegroundService(Intent(contexte, RecolteService::class.java).putExtra(MESSAGE, message))
             prevenir()
+            val verrou = tenirEveille(contexte)
             try {
                 return runInterruptible(Dispatchers.IO) { action() }
             } finally {
+                if (verrou.isHeld) verrou.release()
                 enAttente.decrementAndGet()
                 // Le service, déjà au premier plan, relit le compte et s'arrête s'il ne sert plus.
                 runCatching { prevenir() }

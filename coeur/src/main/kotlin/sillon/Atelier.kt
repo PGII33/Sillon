@@ -33,8 +33,10 @@ interface Outils {
     val audio: OutilsAudio
     /** Met les programmes en état de marche. Rend un avis à montrer, ou null. */
     fun preparer(etape: (String) -> Unit): String? = null
-    /** Un morceau vient d'entrer dans la bibliothèque. */
-    fun acquis(fichier: File) {}
+    /** Comme [preparer], quand seul [audio] va servir. */
+    fun preparerAudio() {}
+    /** Un morceau de la bibliothèque vient d'apparaître, de changer ou de disparaître. */
+    fun change(fichier: File) {}
 }
 
 /** Mène une récolte à la fois pour une interface graphique, et la rend visible par [suivi]. */
@@ -81,7 +83,7 @@ class Atelier(
                     }
                 },
                 suivi = { titre, r ->
-                    if (r is Resultat.Acquis) outils.acquis(r.fichier)
+                    if (r is Resultat.Acquis) outils.change(r.fichier)
                     etat.update { it.copy(etape = null, sorts = listOf(Sort(titre, r)) + it.sorts) }
                 },
                 annoncer = { total -> etat.update { it.copy(total = total, etape = null) } },
