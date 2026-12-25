@@ -64,10 +64,13 @@ internal fun Vue.nom(f: File): Nom {
     return Nom(titre, dossiers.joinToString(", ").ifEmpty { null })
 }
 
+/** [secondes] en « 3:07 ». */
+internal fun duree(secondes: Int) = if (secondes < 3600) "%d:%02d".format(secondes / 60, secondes % 60) else "%d:%02d:%02d".format(secondes / 3600, secondes / 60 % 60, secondes % 60)
+
 // ---- Pochettes
 
 /** Garde en mémoire les dernières images montrées. L'absence de pochette est retenue aussi. */
-class Pochettes(private val lire: (File) -> ByteArray?, private val decoder: (ByteArray, Int) -> ImageBitmap) {
+class Pochettes(private val lire: (File) -> ByteArray?, private val lireAdresse: (String) -> ByteArray?, private val decoder: (ByteArray, Int) -> ImageBitmap) {
     private class Trouvee(val image: ImageBitmap?)
     private data class Cle(val fichier: String, val modifie: Long, val cote: Int)
     private val memoire = object : LinkedHashMap<Cle, Trouvee>(64, 0.75f, true) {
@@ -80,6 +83,8 @@ class Pochettes(private val lire: (File) -> ByteArray?, private val decoder: (By
     suspend fun du(morceau: File, cote: Int) = garder(cle(morceau, cote)) { lire(morceau) }
     suspend fun de(image: File, cote: Int) = garder(cle(image, cote)) { image.takeIf { it.exists() }?.readBytes() }
 
+    suspend fun a(adresse: String, cote: Int) = garder(Cle(adresse, 0, cote)) { lireAdresse(adresse) }
+
     private suspend fun garder(cle: Cle, lire: () -> ByteArray?): ImageBitmap? {
         synchronized(memoire) { memoire[cle] }?.let { return it.image }
         return places.withPermit {
@@ -88,12 +93,12 @@ class Pochettes(private val lire: (File) -> ByteArray?, private val decoder: (By
     }
 }
 
-/** Pochette de [morceau], ou [image] si elle est donnée. Sans image, une note. */
+/** Pochette de [morceau], ou [image] ou celle du web à [adresse] si elles sont données. Sans image, une note. */
 @Composable
-internal fun Pochette(vue: Vue, morceau: File?, taille: Dp, modifier: Modifier = Modifier, image: File? = null, decrite: String? = null) {
+internal fun Pochette(vue: Vue, morceau: File?, taille: Dp, modifier: Modifier = Modifier, image: File? = null, decrite: String? = null, adresse: String? = null) {
     val cote = if (taille > 160.dp) 800 else if (taille > 64.dp) 400 else 160
-    val trouvee by produceState<ImageBitmap?>(null, morceau, image, cote) {
-        value = if (image != null) vue.pochettes.de(image, cote) else morceau?.let { vue.pochettes.du(it, cote) }
+    val trouvee by produceState<ImageBitmap?>(null, morceau, image, adresse, cote) {
+        value = if (image != null) vue.pochettes.de(image, cote) else if (adresse != null) vue.pochettes.a(adresse, cote) else morceau?.let { vue.pochettes.du(it, cote) }
     }
     val forme = RoundedCornerShape(if (taille > 64.dp) 12.dp else 6.dp)
     Box(modifier.size(taille).clip(forme).background(MaterialTheme.colorScheme.surfaceContainerHighest), Alignment.Center) {
@@ -112,10 +117,10 @@ internal fun Discret(texte: String, modifier: Modifier = Modifier, lignes: Int =
 internal fun Etiquette(texte: String, modifier: Modifier = Modifier, fond: Color = MaterialTheme.colorScheme.tertiaryContainer, encre: Color = MaterialTheme.colorScheme.onTertiaryContainer) =
     Text(texte, modifier.clip(RoundedCornerShape(6.dp)).background(fond).padding(horizontal = 8.dp, vertical = 3.dp), color = encre, style = MaterialTheme.typography.labelMedium, maxLines = 1)
 
-/** Ligne de liste : une image ou une icône, un titre, un détail, et ce qu'on peut en faire. */
+/** Ligne de liste : une image ou une icône, un titre, un détail, une [erreur] s'il y a lieu, et ce qu'on peut en faire. */
 @Composable
 internal fun Ligne(
-    titre: String, detail: String? = null, modifier: Modifier = Modifier, ouvrir: (() -> Unit)? = null, lignesDetail: Int = 1,
+    titre: String, detail: String? = null, modifier: Modifier = Modifier, ouvrir: (() -> Unit)? = null, lignesDetail: Int = 1, erreur: String? = null,
     debut: (@Composable () -> Unit)? = null, fin: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -128,6 +133,7 @@ internal fun Ligne(
         Column(Modifier.weight(1f)) {
             Text(titre, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             detail?.let { Discret(it, lignes = lignesDetail) }
+            erreur?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         }
         fin?.invoke()
     }
@@ -176,9 +182,9 @@ internal fun LazyGridScope.bande(cle: Any? = null, contenu: @Composable () -> Un
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun BoutonIcone(icone: ImageVector, nom: String, action: () -> Unit) =
+internal fun BoutonIcone(icone: ImageVector, nom: String, teinte: Color = LocalContentColor.current, action: () -> Unit) =
     TooltipBox(TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below), { PlainTooltip { Text(nom) } }, rememberTooltipState()) {
-        IconButton(action) { Icon(icone, nom) }
+        IconButton(action) { Icon(icone, nom, tint = teinte) }
     }
 
 /** À côté du bouton principal : même forme, sans remplissage, mais aussi lisible. */

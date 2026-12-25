@@ -32,7 +32,7 @@ internal val ROBOTO = FontFamily(
     Font("polices/Roboto-Regular.ttf", FontWeight.Normal), Font("polices/Roboto-Medium.ttf", FontWeight.Medium), Font("polices/Roboto-Bold.ttf", FontWeight.Bold),
 )
 
-internal class Bureau(private val atelier: Atelier) : Plateforme {
+internal class Bureau(private val atelier: Atelier, override val lecteur: Lecteur) : Plateforme {
     override val accesFichiers = MutableStateFlow(true)
     override fun demanderAcces() {}
     override fun recolter(toutReessayer: Boolean) { thread(name = "récolte") { atelier.recolter(toutReessayer = toutReessayer) } }
@@ -67,6 +67,6 @@ internal fun ouvrirFenetre(espace: Espace) {
         override val audio = Ffmpeg()
     }
     val atelier = Atelier(espace, outils)
-    val vue = Vue(espace, atelier, Etabli(espace, outils), Bureau(atelier))
+    val vue = Vue(espace, atelier, Etabli(espace, outils), Conseiller(espace, outils, Catalogue(espace, outils)), Bureau(atelier, LecteurPc()))
     singleWindowApplication(WindowState(size = DpSize(1040.dp, 760.dp)), title = "Sillon") { App(vue, ROBOTO) }
 }

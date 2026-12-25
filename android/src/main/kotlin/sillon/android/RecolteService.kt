@@ -24,21 +24,33 @@ class RecolteService : Service() {
         montrer(intent?.getStringExtra(MESSAGE) ?: "Récolte")
         when {
             intent == null -> arreterSiInutile()
-            intent.action == ARRETER -> { app.atelier.arreter(); app.etabli.arreter(); arreterSiInutile() }
+            intent.action == ARRETER -> { toutArreter(); arreterSiInutile() }
             // Le travail tourne ailleurs, le service ne fait que tenir l'appli éveillée.
-            intent.hasExtra(MESSAGE) -> { suivreEtabli(); arreterSiInutile() }
+            intent.hasExtra(MESSAGE) -> { suivreTravaux(); arreterSiInutile() }
             !recolte -> recolter(intent.getBooleanExtra(TOUT_REESSAYER, false))
         }
         return START_NOT_STICKY
     }
 
+    private fun toutArreter() { app.atelier.arreter(); app.etabli.arreter(); app.conseiller.arreter() }
+
     private var etabli: Job? = null
-    private fun suivreEtabli() {
+    private var conseils: Job? = null
+    /** Ce que font l'établi et le conseiller, dans la notification. */
+    private fun suivreTravaux() {
         if (etabli == null) etabli = portee.launch {
             app.etabli.suivi.collect { s ->
                 val travail = s.travail
                 if (travail != null && !recolte && enAttente.get() > 0) {
                     montrer(s.total?.let { "$travail : ${s.fait} sur $it" } ?: travail, Progres(s.fait, s.total))
+                    delay(500)
+                }
+            }
+        }
+        if (conseils == null) conseils = portee.launch {
+            app.conseiller.suivi.collect { s ->
+                if (s.enCours.isNotEmpty() && !recolte && enAttente.get() > 0 && app.etabli.suivi.value.travail == null) {
+                    montrer(s.etape ?: "Téléchargement : ${s.fait} sur ${s.total}", Progres(s.fait, s.total.takeIf { _ -> s.etape == null }))
                     delay(500)
                 }
             }
@@ -62,7 +74,7 @@ class RecolteService : Service() {
     }
 
     /** Android 15 limite ces services à 6 heures par jour. La prochaine récolte reprendra la suite. */
-    override fun onTimeout(startId: Int, fgsType: Int) { app.atelier.arreter(); app.etabli.arreter(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+    override fun onTimeout(startId: Int, fgsType: Int) { toutArreter(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
 
     override fun onDestroy() { portee.cancel(); super.onDestroy() }
 

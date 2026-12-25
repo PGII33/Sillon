@@ -23,7 +23,7 @@ class Metadonnees(
     private val cles: ClesAcoustId?,
     private val adresses: Adresses = Adresses(),
     private val accelerer: Boolean = false,
-) : ChercheurDeFiches {
+) : ChercheurDeFiches, ChercheurDAlbums {
     /** Ce que l'utilisateur doit savoir après la récolte, chaque message une seule fois. */
     val avis: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
@@ -207,6 +207,35 @@ class Metadonnees(
     private fun genre(album: JsonObject) = album.objet("genres")?.liste("data")?.firstOrNull()?.texte("name")
     private fun rangDeezer(album: JsonObject) =
         rang(album.texte("record_type"), album.texte("record_type") == "compile", album.objet("artist")?.texte("name").orEmpty(), album.texte("title").orEmpty())
+
+    // ---- Albums
+
+    override fun album(artiste: String, titre: String): Pair<AlbumConnu, List<Conseil>>? {
+        fun meme(a: String, b: String) = a == b || mots(a).isNotEmpty() && mots(a) == mots(b)
+        val trouve = deezer.json("${adresses.deezer}/search/album?" + encoder(mapOf("q" to "$artiste $titre", "limit" to "25")))?.liste("data").orEmpty()
+            .filter { a ->
+                val nom = a.texte("title")!!
+                meme(a.objet("artist")?.texte("name").orEmpty(), artiste) && a.texte("record_type") !in setOf("single", "compile") && !RECUEIL.containsMatchIn(nom) &&
+                    (meme(nom, titre) || mots(titre).isNotEmpty() && memeNom(nom, titre))
+            }.minByOrNull { if (meme(it.texte("title")!!, titre)) 0 else 1 } ?: return null
+        val id = trouve.texte("id")!!
+        val details = deezer.json("${adresses.deezer}/album/$id") ?: return null
+        val album = AlbumConnu(
+            id, trouve.texte("title")!!, trouve.objet("artist")!!.texte("name")!!, details.texte("release_date")?.take(4)?.toIntOrNull()?.takeIf { it > 0 },
+            genre(details), trouve.texte("cover_medium"), trouve.texte("cover_xl"),
+        )
+        val pistes = deezer.json("${adresses.deezer}/album/$id/tracks?limit=200")?.liste("data").orEmpty()
+        return album to pistes.map { p ->
+            Conseil(p.texte("title")!!, p.objet("artist")!!.texte("name")!!, p.texte("duration")?.toIntOrNull() ?: 0, album = album, piste = p.texte("track_position")?.toIntOrNull())
+        }
+    }
+
+    override fun fiche(piste: Conseil): Fiche {
+        val album = piste.album!!
+        val sansPlus = AtomicBoolean()
+        val base = Fiche(piste.titre, piste.artiste, album.artiste, album.titre, album.annee, piste.piste, album.genre)
+        return base.copy(pochette = album.pochette?.let { essayer(sansPlus) { deezer.image(it) } }, paroles = essayer(sansPlus) { paroles(base, piste.duree) })
+    }
 
     // ---- LRCLIB
 

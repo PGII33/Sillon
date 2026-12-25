@@ -1,6 +1,6 @@
 # Sillon
 
-Récupère les musiques déposées dans des playlists YouTube, puis complète les métadonnées d'une bibliothèque musicale.
+Récupère les musiques déposées dans des playlists YouTube, puis complète les métadonnées d'une bibliothèque musicale. Il permet aussi de l'écouter, et conseille des morceaux qui y manquent.
 
 ## Language
 
@@ -52,4 +52,23 @@ _Avoid_: correction, résultat
 _Avoid_: incomplet, en erreur
 
 **Exclusion**:
-Partie de la **bibliothèque** pour laquelle aucune **proposition** n'est jamais faite.
+Partie de la **bibliothèque** pour laquelle aucune **proposition** n'est jamais faite. Ses **morceaux** s'écoutent comme les autres.
+
+**Catalogue**:
+Liste de tous les **morceaux** de la **bibliothèque** avec leurs étiquettes, pour les écouter et savoir ce qui manque. Il ne propose rien.
+_Avoid_: index, scan
+
+### Conseils
+
+**Conseil**:
+Morceau absent de la **bibliothèque** que Sillon suggère d'acquérir : une **vidéo aimée**, ou une piste d'un **album entamé**. L'interface dit « Conseillés ».
+_Avoid_: recommandation, proposition (qui porte sur des métadonnées)
+
+**Vidéo aimée**:
+Musique que l'utilisateur a likée sur YouTube. Elle est seulement lue : contrairement à une **entrée**, elle n'est jamais retirée. L'interface dit « Likés ».
+
+**Album entamé**:
+Album dont la **bibliothèque** contient au moins un **morceau**, mais pas tous.
+
+**Décision**:
+Réponse gardée à un **conseil** : ignoré, ou remis à plus tard. Elle vaut pour toutes les vidéos du même morceau et peut être annulée.

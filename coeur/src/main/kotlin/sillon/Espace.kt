@@ -2,6 +2,7 @@ package sillon
 
 import kotlinx.serialization.json.*
 import java.io.File
+import java.io.IOException
 
 /** Choix gardés d'une récolte à l'autre. [quotidienne] n'a d'effet que sur Android. */
 data class Reglages(val mp3: Boolean = false, val lrc: Boolean = false, val quotidienne: Boolean = false)
@@ -57,6 +58,13 @@ class Espace(private val config: File, val donnees: File, private val parDefaut:
 
     val bibliotheque: File? get() = fichierBibliotheque.takeIf { it.exists() }?.let { File(it.readText().trim()) } ?: parDefaut
 
+    /** La bibliothèque, prête à recevoir des morceaux. */
+    internal fun bibliothequeOuverte(): File {
+        val dossier = bibliotheque ?: throw IOException("aucun dossier de musique choisi")
+        if (!dossier.isDirectory && !dossier.mkdirs() || !dossier.canWrite()) throw IOException("impossible d'écrire dans $dossier")
+        return dossier
+    }
+
     /** Rend faux si [dossier] n'est pas un dossier où écrire. */
     fun choisirBibliotheque(dossier: File): Boolean {
         val choisi = dossier.absoluteFile.normalize()
@@ -80,6 +88,27 @@ class Espace(private val config: File, val donnees: File, private val parDefaut:
     /** Image d'un changement de pochette, sans relire toutes les propositions. */
     fun pochetteProposee(c: Changement) = File(dossierPochettes(donnees), c.apres)
     fun retouches(bibliotheque: Bibliotheque, audio: OutilsAudio, propositions: Propositions) = Retouches(donnees, bibliotheque, audio, propositions)
+
+    // ---- Images des conseils
+
+    private val dossierImages = File(donnees, "images")
+
+    /** Image du web, gardée 30 jours. Null si elle est introuvable. */
+    fun image(adresse: String): ByteArray? {
+        if (!adresse.startsWith("https://")) return null
+        val garde = File(dossierImages, empreinteTexte(adresse.toByteArray()))
+        if (garde.exists()) return garde.readBytes()
+        val image = try { http(adresse, delaiMs = 10_000) } catch (_: IOException) { return null }
+        if (image.code != 200) return null
+        dossierImages.mkdirs()
+        // La première image d'une session fait le ménage.
+        if (!imagesTriees) { imagesTriees = true; dossierImages.listFiles().orEmpty().filter { System.currentTimeMillis() - it.lastModified() > 30L * 24 * 3600 * 1000 }.forEach { it.delete() } }
+        val temporaire = File.createTempFile("image", null, dossierImages)
+        temporaire.writeBytes(image.octets)
+        temporaire.renameTo(garde)
+        return image.octets
+    }
+    @Volatile private var imagesTriees = false
 
     // ---- Réglages
 

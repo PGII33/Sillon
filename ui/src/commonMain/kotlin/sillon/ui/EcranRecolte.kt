@@ -1,6 +1,9 @@
 package sillon.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -27,7 +30,8 @@ internal fun EcranRecolte(vue: Vue, m: PaddingValues) {
     val pret = vue.connecte && acces && vue.bibliotheque != null && vue.sources.isNotEmpty()
     if (!pret && !suivi.enCours && recoltes.none { it.sorts.isNotEmpty() }) return Grille(m, colonnes = false) { item { Preparatifs(vue, acces) } }
 
-    val derniere = recoltes.firstOrNull()
+    val derniere = recoltes.firstOrNull { !it.choisie }
+    val telecharge by vue.conseiller.suivi.collectAsState()
     val arrivees = remember(recoltes) {
         recoltes.flatMap { p -> p.sorts.mapNotNull { s -> (s.resultat as? Resultat.Acquis)?.let { Arrivee(p.debut.jour(), it) } } }
             .distinctBy { it.morceau.fichier }.take(300)
@@ -38,12 +42,14 @@ internal fun EcranRecolte(vue: Vue, m: PaddingValues) {
     val echecs = derniere?.sorts.orEmpty().filter { it.resultat is Resultat.Echec }
     val enAttente = derniere?.sorts.orEmpty().filter { it.resultat == Resultat.Ecarte }
 
+    fun ecouter(a: Arrivee) = vue.ecouterFichiers(arrivees.map { it.morceau.fichier }, a.morceau.fichier)
+
     Grille(m) {
         bande("bilan") {
             when {
                 suivi.enCours -> EnCours(vue, suivi)
                 !pret -> Bloque(vue, acces)
-                else -> Bilan(vue, derniere, arrivees.count { it.jour == derniere?.debut?.jour() }, echecs.size, vue.aVerifier(biblio).size, suivi)
+                else -> Bilan(vue, derniere, arrivees.count { it.jour == derniere?.debut?.jour() }, echecs.size, vue.aVerifier(biblio).size, suivi, libre = telecharge.enCours.isEmpty())
             }
         }
         if (suivi.avis.isNotEmpty()) bande("avis") { Column(Modifier.padding(top = 12.dp)) { suivi.avis.forEach { Discret("$it.") } } }
@@ -52,7 +58,7 @@ internal fun EcranRecolte(vue: Vue, m: PaddingValues) {
             bande("nouveaux") { Titre("Nouveaux") }
             bande("pochettes") {
                 LazyRow(Modifier.deborder(marge), contentPadding = PaddingValues(horizontal = marge), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(arrivees.take(EN_TETE), { it.morceau.fichier.path }) { a -> Vignette(vue, a, aCompleter(a)) }
+                    items(arrivees.take(EN_TETE), { it.morceau.fichier.path }) { a -> Vignette(vue, a, aCompleter(a)) { ecouter(a) } }
                 }
             }
         }
@@ -75,17 +81,17 @@ internal fun EcranRecolte(vue: Vue, m: PaddingValues) {
             bande(jour.toString()) { Titre(if (jour == premier) "Aussi arrivés" else jour.enMots()) }
             items(liste, { it.morceau.fichier.path }) { a ->
                 val nom = vue.nom(a.morceau.fichier)
-                Ligne(nom.titre, nom.dossier, debut = { Pochette(vue, a.morceau.fichier, 48.dp) }, fin = { if (aCompleter(a)) Etiquette("À compléter") })
+                Ligne(nom.titre, nom.dossier, ouvrir = { ecouter(a) }, debut = { Pochette(vue, a.morceau.fichier, 48.dp) }, fin = { if (aCompleter(a)) Etiquette("À compléter") })
             }
         }
     }
 }
 
 @Composable
-private fun Vignette(vue: Vue, a: Arrivee, aCompleter: Boolean) {
+private fun Vignette(vue: Vue, a: Arrivee, aCompleter: Boolean, ecouter: () -> Unit) {
     val taille = if (LocalLarge.current) 160.dp else 136.dp
     val nom = vue.nom(a.morceau.fichier)
-    Column(Modifier.width(taille)) {
+    Column(Modifier.width(taille).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Écouter", role = Role.Button, onClick = ecouter)) {
         Box {
             Pochette(vue, a.morceau.fichier, taille)
             if (aCompleter) Etiquette("À compléter", Modifier.align(Alignment.BottomStart).padding(8.dp))
@@ -98,7 +104,7 @@ private fun Vignette(vue: Vue, a: Arrivee, aCompleter: Boolean) {
 // ---- Bloc de tête
 
 @Composable
-private fun Bilan(vue: Vue, derniere: Passage?, arrives: Int, echecs: Int, aVerifier: Int, suivi: Suivi) = Bloc {
+private fun Bilan(vue: Vue, derniere: Passage?, arrives: Int, echecs: Int, aVerifier: Int, suivi: Suivi, libre: Boolean) = Bloc {
     val erreur = suivi.erreur ?: derniere?.erreur
     Text(
         when {
@@ -119,7 +125,7 @@ private fun Bilan(vue: Vue, derniere: Passage?, arrives: Int, echecs: Int, aVeri
         Discret("${compter(it.manques, "retrait remis", "retraits remis")} à la prochaine récolte : ${it.raison}.", Modifier.padding(top = 8.dp))
     }
     FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button({ vue.plateforme.recolter(false) }) { Text("Récolter") }
+        Button({ vue.plateforme.recolter(false) }, enabled = libre) { Text("Récolter") }
         if (aVerifier > 0) BoutonSecondaire({ vue.aller(Onglet.Verifier) }) { Text("Vérifier ($aVerifier)") }
     }
 }

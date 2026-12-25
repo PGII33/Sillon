@@ -31,4 +31,6 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.ytdlp.android)
     implementation(libs.ffmpeg.android)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.session)
 }

@@ -3,9 +3,11 @@
 Application Android et NixOS qui :
 
 1. **récolte** les musiques déposées dans des playlists YouTube, puis retire chaque morceau de la playlist une fois le fichier vérifié et rangé ;
-2. **scanne** une bibliothèque musicale et propose des métadonnées de remplacement (titre, artiste, album, année, piste, genre, pochette, paroles).
+2. **scanne** une bibliothèque musicale et propose des métadonnées de remplacement (titre, artiste, album, année, piste, genre, pochette, paroles) ;
+3. **conseille** des morceaux absents : les musiques likées sur YouTube et la suite des albums déjà entamés ;
+4. **joue** la bibliothèque, y compris en arrière-plan.
 
-État : la récolte fonctionne sur Android et sur PC (fenêtre et commande). Scan de la bibliothèque et paquet NixOS à venir.
+État : tout fonctionne sur PC (fenêtre et commande) et dans l'émulateur Android. L'essai sur un vrai téléphone reste à faire.
 
 ```sh
 nix develop
@@ -43,6 +45,8 @@ sillon reparer                 # faux .mp3 et .webm : vraie extension
 sillon doublons                # montrés, jamais effacés
 sillon appliquer --sures       # ou sans option : un par un
 sillon ranger                  # Artiste/Album/01 Titre, une fois les étiquettes validées
+sillon conseils                # likes et albums à compléter, numérotés
+sillon conseils --telecharger <n°>   # aussi --ignorer, --plus-tard, --reproposer
 sillon annuler                 # rend un fichier à l’octet près, pendant 90 jours
 ```
 

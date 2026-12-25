@@ -9,6 +9,7 @@ import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.restrictTo
 import com.github.ajalt.clikt.parameters.options.flag
@@ -339,6 +340,51 @@ private class Annuler : Commande("annuler", "Rend un morceau exactement comme av
     }
 }
 
+private class Conseils : Commande("conseils", "Suggère des morceaux absents : tes likes YouTube, et la suite des albums entamés. Ne change rien sur YouTube.") {
+    val telecharger by option("--telecharger", metavar = "n°", help = "Numéro donné par « sillon conseils ». Un album vaut ses morceaux manquants. Répétable").multiple()
+    val ignorer by option("--ignorer", metavar = "n°", help = "Ne plus proposer").multiple()
+    val plusTard by option("--plus-tard", metavar = "n°", help = "Mettre de côté").multiple()
+    val reproposer by option("--reproposer", metavar = "n°", help = "Annuler « ignorer » ou « plus tard »").multiple()
+
+    /** Court, et le même d'une fois sur l'autre. */
+    private fun numero(c: Conseil) = "%08x".format(c.cle.hashCode())
+
+    override fun executer() {
+        if (espace.bibliotheque == null) arreter("Choisis d'abord ton dossier de musique : sillon bibliotheque <dossier>")
+        val outils = object : Outils { override val telechargeur = YtDlp(); override val audio = Ffmpeg() }
+        val conseiller = Conseiller(espace, outils, Catalogue(espace, outils))
+        conseiller.chercher()
+        val s = conseiller.suivi.value
+        s.erreurAimees?.let { echo("Likes : $it.", err = true) }
+        s.erreurAlbums?.let { echo("Albums : $it.", err = true) }
+        val tous = (s.aimees.orEmpty() + s.albums.orEmpty().flatMap { a -> listOf(a.conseil) + a.manquantes } + s.decisions.values.map { it.conseil }).associateBy(::numero)
+        fun lire(numeros: List<String>) = numeros.map { tous[it] ?: arreter("Aucun conseil n'a le numéro $it.") }
+        val choix = listOf(Choix.IGNORE to lire(ignorer), Choix.PLUS_TARD to lire(plusTard), null to lire(reproposer))
+        val voulus = lire(telecharger)
+        choix.forEach { (reponse, liste) -> liste.forEach { conseiller.decider(it, reponse) } }
+        if (voulus.isEmpty()) return if (choix.all { it.second.isEmpty() }) montrer(s) else echo("C'est noté.")
+
+        conseiller.demander(voulus)
+        val demandes = tous.values.filter { it.cle in conseiller.suivi.value.enCours }.associateBy { it.cle }
+        if (demandes.isEmpty()) return echo("Rien à télécharger.")
+        conseiller.telecharger()
+        val fin = conseiller.suivi.value
+        demandes.forEach { (cle, c) -> echo(fin.acquis[cle]?.let { "✓ ${c.artiste} - ${c.titre} → ${chemin(it)}" } ?: "✗ ${c.artiste} - ${c.titre} : ${fin.echecs[cle] ?: "interrompu"}") }
+        fin.avis.forEach { echo("Note : $it.") }
+        if (fin.echecs.isNotEmpty()) throw ProgramResult(2)
+    }
+
+    private fun montrer(s: SuiviConseils) {
+        fun ligne(c: Conseil, marge: String = "") = echo("$marge${numero(c)}  ${c.artiste} - ${c.titre}")
+        fun titre(nom: String, n: Int) { if (n > 0) echo("\n$nom ($n)") }
+        titre("Likés", s.aimeesProposees.size); s.aimeesProposees.forEach { ligne(it) }
+        titre("Albums à compléter", s.albumsProposes.size)
+        s.albumsProposes.forEach { a -> ligne(a.conseil); a.manquantes.forEach { ligne(it, "    ") } }
+        s.ranges(Choix.PLUS_TARD).let { l -> titre("Plus tard", l.size); l.forEach { ligne(it) } }
+        s.ranges(Choix.IGNORE).let { l -> titre("Ignorés", l.size); l.forEach { ligne(it) } }
+    }
+}
+
 private val JOUR = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(ZoneId.systemDefault())
 
 private class Interface : CliktCommand("interface") {
@@ -348,4 +394,4 @@ private class Interface : CliktCommand("interface") {
     }
 }
 
-fun main(args: Array<String>) = Sillon().subcommands(Connexion(), RelierAcoustId(), Playlists(), Activer(), Desactiver(), ChoisirBibliotheque(), Recolter(), AfficherHistorique(), Restaurer(), Exclure(), Scanner(), AfficherPropositions(), Appliquer(), Reparer(), Ranger(), Doublons(), Annuler(), AfficherEtat(), Interface()).main(args)
+fun main(args: Array<String>) = Sillon().subcommands(Connexion(), RelierAcoustId(), Playlists(), Activer(), Desactiver(), ChoisirBibliotheque(), Recolter(), AfficherHistorique(), Restaurer(), Exclure(), Scanner(), AfficherPropositions(), Appliquer(), Reparer(), Ranger(), Doublons(), Annuler(), Conseils(), AfficherEtat(), Interface()).main(args)

@@ -47,4 +47,10 @@ class PassagesTest {
         passages.commencer(hier.plusSeconds(60)).finir(BilanRetraits(0, 0, null))
         assertEquals(listOf(0, 1), passages.derniers(10).map { it.sorts.size })
     }
+
+    @Test fun `les conseils téléchargés ne chassent pas les vraies récoltes`() {
+        passages.commencer(hier).finir(BilanRetraits(0, 0, null))
+        repeat(5) { passages.commencer(hier.plusSeconds(60L + it), choisie = true).noter("a", "A", Resultat.Ecarte) }
+        assertEquals(listOf(true, true, true, true, true, false), passages.derniers(1).map { it.choisie })
+    }
 }

@@ -53,4 +53,13 @@ class ApiYoutubeTest {
             assertEquals("E9", ApiYoutube(it.url) { "J" }.ajouter("PL", "V"))
         }
     }
+
+    @Test fun `seules les musiques aimées sont gardées`() {
+        FauxServeur { chemin, p, _ ->
+            assertEquals("/videos" to "like", chemin to p["myRating"])
+            fun v(id: String, categorie: String, sujet: String = "") =
+                """{"id":"$id","snippet":{"title":"T$id","channelTitle":"C","categoryId":"$categorie"},"contentDetails":{"duration":"PT3M20S"},"topicDetails":{"topicCategories":[$sujet]}}"""
+            200 to """{"items":[${v("a", "10")},${v("b", "22")},${v("c", "24", "\"https://en.wikipedia.org/wiki/Pop_music\"")}]}"""
+        }.use { assertEquals(listOf(Video("a", "Ta", "C", 200), Video("c", "Tc", "C", 200)), ApiYoutube(it.url) { "J" }.aimees()) }
+    }
 }

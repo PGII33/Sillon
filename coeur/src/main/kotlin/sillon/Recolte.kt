@@ -55,11 +55,11 @@ fun <T> avecVerrou(donnees: File, action: () -> T): T {
 fun historique(donnees: File) = Historique(File(donnees, "retraits.jsonl"))
 
 /**
- * Transforme les entrées des playlists sources en morceaux de la bibliothèque.
+ * Transforme les entrées des playlists sources, ou des vidéos choisies, en morceaux de la bibliothèque. [youtube] nul : seulement [telecharger].
  * [donnees] garde le journal et les fichiers en cours ; il survit à une interruption.
  */
 class Recolte(
-    private val youtube: PlaylistsYoutube,
+    private val youtube: PlaylistsYoutube?,
     private val telechargeur: Telechargeur,
     private val audio: OutilsAudio,
     private val bibliotheque: Bibliotheque,
@@ -85,18 +85,29 @@ class Recolte(
         val passage = Passages(donnees).commencer()
         try {
             val historique = historique(donnees)
-            val retraits = Retraits(youtube, historique)
-            val resultats = retraits.use { recolter(sources, demander, annoncer, suivi, historique, retraits, passage) }
+            val retraits = Retraits(youtube!!, historique)
+            val resultats = retraits.use { recolter(youtube, sources, demander, annoncer, suivi, historique, retraits, passage) }
             Bilan(resultats, retraits.bilan()).also { passage.finir(it.retraits) }
         } catch (e: InterruptedException) { throw e } catch (e: Exception) { passage.echouer(expliquer(e)); throw e }
     }
 
+    /** Télécharge des vidéos choisies par l'utilisateur, sans question ni retrait. [suivi] : une fois par vidéo, de plusieurs fils. */
+    fun telecharger(videos: List<Video>, suivi: (video: String, Resultat) -> Unit): Map<String, Resultat> = avecVerrou(donnees) {
+        attente.mkdirs()
+        val passage = Passages(donnees).commencer(choisie = true)
+        val connues = videos.associateBy { it.id }
+        try {
+            acquerirTout(connues.mapValues { it.value.titre }, { connues }, true, { true }, Journal(File(donnees, "journal.jsonl"))) { id, r ->
+                passage.noter(id, connues.getValue(id).titre, r)
+                suivi(id, r)
+            }.also { passage.finir(BilanRetraits(0, 0, null)) }
+        } catch (e: InterruptedException) { throw e } catch (e: Exception) { passage.echouer(expliquer(e)); throw e }
+    }
+
     private fun recolter(
-        sources: List<PlaylistSource>, demander: (Question) -> Boolean, annoncer: (Int) -> Unit, suivi: (String, Resultat) -> Unit,
+        youtube: PlaylistsYoutube, sources: List<PlaylistSource>, demander: (Question) -> Boolean, annoncer: (Int) -> Unit, suivi: (String, Resultat) -> Unit,
         historique: Historique, retraits: Retraits, passage: Passages.EnCours,
     ): Map<String, Resultat> {
-        val journal = Journal(File(donnees, "journal.jsonl"))
-        val resultats = ConcurrentHashMap<String, Resultat>()
         val titres = LinkedHashMap<String, String>()
         val entrees = sources.associateWith { youtube.entrees(it.id) }
         entrees.values.flatten().forEach { titres.putIfAbsent(it.video, it.titre) }
@@ -120,13 +131,7 @@ class Recolte(
             })
         }
 
-        fun conclure(video: String, r: Resultat) {
-            when (r) {
-                is Resultat.Acquis -> journal.noter(Avancement(video, Etat.ACQUIS, fichier = r.fichier.path, aCompleter = r.aCompleter))
-                is Resultat.Echec -> journal.noter(Avancement(video, if (r.definitif) Etat.ECHEC_DEFINITIF else Etat.ECHEC, raison = r.raison))
-                else -> {}
-            }
-            resultats[video] = r
+        return acquerirTout(titres, youtube::details, options.toutReessayer, demander, Journal(File(donnees, "journal.jsonl"))) { video, r ->
             passage.noter(video, titres.getValue(video), r)
             suivi(titres.getValue(video), r)
             when (r) {
@@ -134,6 +139,23 @@ class Recolte(
                 is Resultat.DejaAcquis -> retirer(video, r.fichier)
                 else -> {}
             }
+        }
+    }
+
+    /** [titres] : par vidéo. [reessayer] : même les échecs définitifs. [conclu] reçoit le sort de chaque vidéo, une fois. */
+    private fun acquerirTout(
+        titres: Map<String, String>, details: (List<String>) -> Map<String, Video>, reessayer: Boolean, demander: (Question) -> Boolean, journal: Journal,
+        conclu: (String, Resultat) -> Unit,
+    ): Map<String, Resultat> {
+        val resultats = ConcurrentHashMap<String, Resultat>()
+        fun conclure(video: String, r: Resultat) {
+            when (r) {
+                is Resultat.Acquis -> journal.noter(Avancement(video, Etat.ACQUIS, fichier = r.fichier.path, aCompleter = r.aCompleter))
+                is Resultat.Echec -> journal.noter(Avancement(video, if (r.definitif) Etat.ECHEC_DEFINITIF else Etat.ECHEC, raison = r.raison))
+                else -> {}
+            }
+            resultats[video] = r
+            conclu(video, r)
         }
 
         // 1. Ce que les récoltes passées ont déjà réglé.
@@ -144,7 +166,7 @@ class Recolte(
                 // Coupure entre la mise en place du fichier et sa note : le fichier est bon.
                 passe.etat == Etat.RANGEMENT && fichier!!.exists() -> conclure(video, Resultat.Acquis(fichier, passe.aCompleter))
                 passe.etat == Etat.ACQUIS && fichier!!.exists() -> conclure(video, Resultat.DejaAcquis(fichier))
-                passe.etat == Etat.ECHEC_DEFINITIF && !options.toutReessayer ->
+                passe.etat == Etat.ECHEC_DEFINITIF && !reessayer ->
                     conclure(video, Resultat.Echec(passe.raison.orEmpty(), definitif = true))
                 else -> return@filter true
             }
@@ -152,9 +174,9 @@ class Recolte(
         }
 
         // 2. Les vidéos que YouTube ne montre plus, puis les questions, toutes posées avant de commencer.
-        val details = youtube.details(nouvelles)
+        val visibles = details(nouvelles)
         val aFaire = nouvelles.mapNotNull { id ->
-            val video = details[id]
+            val video = visibles[id]
             if (video == null) conclure(id, Resultat.Echec("Vidéo privée ou supprimée", definitif = true))
             video
         }.filter { video ->

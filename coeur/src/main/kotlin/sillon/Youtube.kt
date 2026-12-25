@@ -20,6 +20,8 @@ data class Video(val id: String, val titre: String, val chaine: String, val dure
 /** Ce que le cœur attend de YouTube. */
 interface PlaylistsYoutube {
     fun miennes(): List<Playlist>
+    /** Les musiques que l'utilisateur a aimées, la plus récente d'abord. Les autres vidéos aimées sont écartées. */
+    fun aimees(): List<Video> = emptyList()
     fun entrees(playlist: String): List<Entree>
     /** Les vidéos visibles parmi [videos] ; celles qui manquent sont privées ou supprimées. */
     fun details(videos: List<String>): Map<String, Video>
@@ -41,21 +43,27 @@ class ApiYoutube(
         )
     }
 
+    override fun aimees() = pages("videos", mapOf("part" to "snippet,contentDetails,topicDetails", "myRating" to "like")) { v -> video(v).takeIf { estMusique(v) } }.filterNotNull()
+
+    /** Certains clips sont rangés par leur auteur dans une autre catégorie : le sujet trouvé par YouTube les rattrape. */
+    private fun estMusique(v: JsonObject) = v.objet("snippet")?.texte("categoryId") == "10" ||
+        (v.objet("topicDetails")?.get("topicCategories") as? JsonArray).orEmpty().any { "music" in it.jsonPrimitive.content.lowercase() }
+
+    private fun video(v: JsonObject): Video {
+        val infos = v.objet("snippet")
+        return Video(
+            v.texte("id")!!, infos?.texte("title").orEmpty(), infos?.texte("channelTitle").orEmpty(),
+            v.objet("contentDetails")?.texte("duration")?.let { d -> Duration.parse(d).seconds.toInt() } ?: 0,
+        )
+    }
+
     override fun entrees(playlist: String) =
         pages("playlistItems", mapOf("part" to "snippet,contentDetails", "playlistId" to playlist)) {
             Entree(it.texte("id")!!, it.objet("contentDetails")!!.texte("videoId")!!, it.objet("snippet")?.texte("title").orEmpty())
         }
 
     override fun details(videos: List<String>) = videos.chunked(50).flatMap { lot ->
-        pages("videos", mapOf("part" to "snippet,contentDetails", "id" to lot.joinToString(","))) {
-            val infos = it.objet("snippet")
-            Video(
-                it.texte("id")!!,
-                infos?.texte("title").orEmpty(),
-                infos?.texte("channelTitle").orEmpty(),
-                it.objet("contentDetails")?.texte("duration")?.let { d -> Duration.parse(d).seconds.toInt() } ?: 0,
-            )
-        }
+        pages("videos", mapOf("part" to "snippet,contentDetails", "id" to lot.joinToString(",")), ::video)
     }.associateBy { it.id }
 
     override fun retirer(entree: String) {

@@ -154,6 +154,8 @@ Coins doux et constants : 6dp pour les petites pochettes et les étiquettes, 12d
 - **Vignette :** pochette de 136dp (160dp en grand), titre et artiste dessous.
 - **Boutons :** plein pour l'action principale ; contour (`BoutonSecondaire`) à côté ; texte dans les lignes et les titres.
 - **Vérification :** le morceau en grand change à chaque case cochée, l'avant et l'après restent alignés, les trois réponses sont fixes en bas. Entrée, flèches et Suppr sur PC.
+- **Lecteur réduit :** au-dessus de la navigation dès qu'un morceau est choisi. L'ouvrir montre la grande pochette, la position et la suite.
+- **Conseil :** une ligne et trois icônes, toujours dans le même ordre : ignorer, plus tard, télécharger (seule en indigo). La ligne reste en place pendant et après le téléchargement.
 - **État vide :** une icône, ce que l'écran montrera, et l'action qui le remplit.
 
 ## Do's and Don'ts
