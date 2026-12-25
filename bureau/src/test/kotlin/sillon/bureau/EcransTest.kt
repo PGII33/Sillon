@@ -181,6 +181,7 @@ class EcransTest {
                 surInterface { s.value.decisions.values.forEach { vue.decider(it.conseil, null) } }
                 surInterface { vue.aller(Onglet.Verifier) }; capturer("verifier")
                 surInterface { vue.examiner(vue.aVerifier(vue.etabli.suivi.value).first()) }; capturer("examen")
+                surInterface { vue.confirmerTout = true }; capturer("tout-accepter"); surInterface { vue.confirmerTout = false }
                 surInterface { vue.aller(Onglet.Bibliotheque) }; capturer("bibliotheque")
                 for (e in Ecran.entries - Ecran.Examen) {
                     surInterface {

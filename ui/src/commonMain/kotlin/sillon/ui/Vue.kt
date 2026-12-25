@@ -172,6 +172,9 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val cons
     }
     fun scanner() = surEtabli("Scan") { scanner() }
     fun appliquerSures() = surEtabli("Écriture des métadonnées") { appliquerSures() }
+    /** Vrai tant que l'utilisateur n'a pas confirmé, ou renoncé à, [toutAccepter]. */
+    var confirmerTout by mutableStateOf(false)
+    fun toutAccepter() { confirmerTout = false; surEtabli("Écriture des métadonnées") { toutAppliquer() } }
     fun reparer(abandonnerVideo: Boolean = false) = surEtabli("Réparation") { reparer(abandonnerVideo) }
     fun chercherRangements() = surEtabli("Lecture des étiquettes") { chercherRangements() }
     fun ranger(liste: List<Rangement>) = surEtabli("Rangement") { ranger(liste) }
