@@ -190,4 +190,22 @@ class MetadonneesTest {
         assertEquals("Orelsan/Civilisation/01 X.opus", Bibliotheque(racine).place(Fiche("X", "ORELSAN", "ORELSAN", "civilisation", piste = 1), "opus", emptySet()).relativeTo(racine).path)
         assertNotNull(Bibliotheque(racine).ressemblance(TitreArtiste("La quete", "Orelsan")))
     }
+
+    @Test fun `un album donne ses pistes, sans single ni compilation`() {
+        FauxServeur { chemin, _, _ ->
+            fun a(id: Int, titre: String, type: String, artiste: String = "Orelsan") = """{"id":$id,"title":"$titre","record_type":"$type","artist":{"name":"$artiste"},"cover_medium":"m","cover_xl":"xl"}"""
+            when (chemin) {
+                "/search/album" -> 200 to """{"data":[${a(1, "Civilisation", "single")},${a(2, "Civilisation (Édition Ultime)", "album")},${a(3, "Civilisation", "album", "Autre")},${a(4, "Civilisation", "album")}]}"""
+                "/album/4" -> 200 to """{"release_date":"2021-11-19","genres":{"data":[{"name":"Rap"}]}}"""
+                "/album/4/tracks" -> 200 to """{"data":[{"title":"Shonen","duration":154,"track_position":1,"artist":{"name":"Orelsan"}}]}"""
+                else -> 404 to "{}"
+            }
+        }.use {
+            val m = Metadonnees(File(racine, "cache"), null, Adresses(deezer = it.url, paroles = it.url), accelerer = true)
+            val album = AlbumConnu("4", "Civilisation", "Orelsan", 2021, "Rap", "m", "xl")
+            assertEquals(album to listOf(Conseil("Shonen", "Orelsan", 154, album = album, piste = 1)), m.album("OrelSan", "civilisation"))
+            assertNull(m.album("Orelsan", "Inconnu"))
+            assertEquals(Fiche("Shonen", "Orelsan", "Orelsan", "Civilisation", 2021, 1, "Rap"), m.fiche(m.album("Orelsan", "Civilisation")!!.second.single()))
+        }
+    }
 }

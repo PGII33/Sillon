@@ -26,18 +26,23 @@ interface Plateforme {
     fun decoder(image: ByteArray, cote: Int): ImageBitmap
     /** Null si le système ne propose pas de récolte quotidienne ici. */
     val programmerQuotidienne: ((Boolean) -> Unit)?
+    val lecteur: Lecteur
 }
 
-enum class Onglet(val titre: String) { Recolte("Récolte"), Verifier("À vérifier"), Bibliotheque("Bibliothèque") }
+enum class Onglet(val titre: String) { Recolte("Récolte"), Conseils("Conseillés"), Ecouter("Écouter"), Verifier("À vérifier"), Bibliotheque("Bibliothèque") }
 
 /** Écrans ouverts par-dessus un onglet. */
 enum class Ecran(val titre: String) {
     Reglages("Réglages"), Playlists("Playlists à vider"), Historique("Historique des retraits"), Examen("Vérification"), Reparations("Extensions à réparer"),
     Doublons("Doublons"), Rangements("Rangement"), Retouches("Modifications faites"), Exclusions("Dossiers ignorés"),
+    Lecture("Lecture"), Album("Album"),
 }
 
+/** Listes de l'onglet Conseillés. */
+enum class Rayon(val titre: String) { Aimees("Likés"), Albums("Albums"), PlusTard("Plus tard"), Ignores("Ignorés") }
+
 /** État de l'interface. Vit aussi longtemps que l'appli, pas seulement que la fenêtre. */
-class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val plateforme: Plateforme) {
+class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val conseiller: Conseiller, val plateforme: Plateforme) {
     private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     var onglet by mutableStateOf(Onglet.Recolte); private set
@@ -53,7 +58,7 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val plat
     fun retour() { if (pile.isNotEmpty()) pile.removeAt(pile.lastIndex) else onglet = Onglet.Recolte }
     fun examiner(p: Proposition) { examinee = p.fichier; ouvrir(Ecran.Examen) }
 
-    val pochettes = Pochettes(etabli::pochette, plateforme::decoder)
+    val pochettes = Pochettes(etabli::pochette, espace::image, plateforme::decoder)
     /** Message passager, montré une fois. */
     var message by mutableStateOf<String?>(null)
     /** Erreur, montrée jusqu'à ce que l'utilisateur l'ait vue : elle peut arriver pendant que le navigateur est devant. */
@@ -157,6 +162,7 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val plat
             val s = etabli.suivi.value
             s.erreur?.let { erreur = it }
             s.bilan?.let { message = it }
+            relireCatalogue()
         }
     }
 
@@ -189,6 +195,7 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val plat
             // L'écran montre déjà un autre morceau : un refus doit se voir.
             val s = etabli.suivi.value
             (s.erreur ?: s.remarques.firstOrNull())?.let { erreur = it }
+            if (!ecritEnFond) relireCatalogue()
         }
     }
 
@@ -210,6 +217,43 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val plat
         val racine = bibliotheque ?: return@agir
         if (!choisi.startsWith(racine) || choisi == racine) erreur = "Ce dossier n'est pas dans ta bibliothèque" else exclure(choisi.relativeTo(racine).path, true)
     }
+
+    // ---- Écoute
+
+    val catalogue: Catalogue get() = conseiller.catalogue
+    val lecteur: Lecteur get() = plateforme.lecteur
+    var recherche by mutableStateOf("")
+
+    /** Les étiquettes se lisent en fond ; une panne n'enlève que les détails, pas les morceaux. */
+    fun relireCatalogue() { portee.launch { try { aCote { catalogue.relire() } } catch (e: java.io.IOException) { erreur = expliquer(e) } } }
+
+    fun ecouter(liste: List<Morceau>, depart: Int) = lecteur.jouer(liste, depart)
+    /** Des fichiers qui ne sont peut-être pas encore dans le catalogue. */
+    fun ecouterFichiers(fichiers: List<File>, depart: File) {
+        val connus = catalogue.suivi.value.morceaux.associateBy { it.fichier }
+        val liste = fichiers.filter { it.exists() }.map { connus[it] ?: Morceau.depuisNom(it, bibliotheque) }
+        val index = liste.indexOfFirst { it.fichier == depart }
+        if (index < 0) erreur = "Ce fichier n'est plus dans la bibliothèque" else ecouter(liste, index)
+    }
+
+    // ---- Conseils
+
+    var rayon by mutableStateOf(Rayon.Aimees)
+    /** [Conseil.cle] de l'album ouvert, dans [Ecran.Album]. */
+    var album by mutableStateOf<String?>(null); private set
+    fun ouvrirAlbum(c: Conseil) { album = c.cle; ouvrir(Ecran.Album) }
+
+    private val tourConseils = Mutex()
+    fun chercherConseils(force: Boolean = false) {
+        portee.launch { if (tourConseils.tryLock()) try { aCote { conseiller.chercher(force) } } catch (e: java.io.IOException) { erreur = expliquer(e) } finally { tourConseils.unlock() } }
+    }
+
+    fun obtenir(liste: List<Conseil>) {
+        conseiller.demander(liste)
+        portee.launch { plateforme.enFond("Téléchargement") { conseiller.telecharger() }; relireRecoltes() }
+    }
+    fun decider(c: Conseil, choix: Choix?) { portee.launch { aCote { conseiller.decider(c, choix) } } }
+    fun voirSurYoutube(v: Video) = plateforme.ouvrir("https://www.youtube.com/watch?v=${v.id}")
 
     // ---- Réglages
 

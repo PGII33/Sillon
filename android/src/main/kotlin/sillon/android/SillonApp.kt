@@ -31,7 +31,9 @@ class SillonApp : Application(), Plateforme {
     private val outils by lazy { OutilsAndroid(this) }
     val atelier by lazy { Atelier(espace, outils) }
     val etabli by lazy { Etabli(espace, outils) }
-    val vue by lazy { Vue(espace, atelier, etabli, this) }
+    val conseiller by lazy { Conseiller(espace, outils, Catalogue(espace, outils)) }
+    override val lecteur by lazy { LecteurAndroid(this) }
+    val vue by lazy { Vue(espace, atelier, etabli, conseiller, this) }
     /** L'écran visible, seul capable d'ouvrir un sélecteur de fichiers. */
     var ecran: MainActivity? = null
 

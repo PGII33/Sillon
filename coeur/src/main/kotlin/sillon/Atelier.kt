@@ -4,7 +4,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
-import java.io.IOException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.atomic.AtomicReference
 
@@ -63,8 +62,7 @@ class Atelier(
         try {
             val avis = outils.preparer { e -> etat.update { it.copy(etape = e) } }
             etat.update { it.copy(etape = "Lecture des playlists", avis = listOfNotNull(avis)) }
-            val dossier = espace.bibliotheque ?: throw IOException("aucun dossier de musique choisi")
-            if (!dossier.isDirectory && !dossier.mkdirs() || !dossier.canWrite()) throw IOException("impossible d'écrire dans $dossier")
+            val dossier = espace.bibliothequeOuverte()
             val choix = espace.reglages
             recherche = fiches()
             var memeReponse: Boolean? = null

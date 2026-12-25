@@ -24,6 +24,8 @@ interface Telechargeur {
      * [complet] : méthode lente mais sûre, pour confirmer un échec de la méthode rapide.
      */
     fun telecharger(videos: List<String>, dossier: File, mp3: Boolean, complet: Boolean, suivi: (String, Telechargement) -> Unit)
+    /** Cherche des vidéos sur YouTube, sans connexion ni quota. Les plus pertinentes d'abord. */
+    fun chercher(requete: String): List<Video> = emptyList()
 }
 
 /** Programme externe : sa commande et son environnement propre (Android fournit ses programmes hors du chemin habituel). */
@@ -50,6 +52,23 @@ class YtDlp(private val programme: Programme = Programme("yt-dlp")) : Telecharge
             }
         }
         restantes.forEach { suivi(it, Telechargement.Rate(derniereErreur, definitif = false)) }
+    }
+
+    override fun chercher(requete: String): List<Video> {
+        val trouvees = ArrayList<Video>()
+        val processus = programme.lancer(
+            listOf("--ignore-config", "--flat-playlist", "--no-warnings", "--socket-timeout", "20", "--print", "SILLON\t%(id)s\t%(duration)s\t%(channel)s\t%(title)s", "ytsearch10:$requete"),
+        )
+        var erreur: String? = null
+        suivreProcessus(processus) { ligne ->
+            if (ligne.startsWith("SILLON\t")) {
+                val (_, id, duree, chaine, titre) = ligne.split('\t', limit = 5)
+                // Un direct n'a pas de durée.
+                duree.toDoubleOrNull()?.let { trouvees += Video(id, titre, chaine.trim(), it.toInt()) }
+            } else if (ligne.startsWith("ERROR:")) erreur = lireErreur(ligne).second.raison
+        }
+        if (trouvees.isEmpty()) erreur?.let { throw IOException("la recherche sur YouTube a échoué ($it)") }
+        return trouvees
     }
 
     companion object {
@@ -132,7 +151,7 @@ class Ffmpeg(
     private val programme: Programme = Programme("ffmpeg"),
     private val lecteur: Programme = Programme("ffprobe"),
 ) : OutilsAudio {
-    private class Contenu(val tags: Map<String, String>, val pochette: Boolean, val image: Boolean, val cible: String?, val conteneur: Boolean)
+    private class Contenu(val tags: Map<String, String>, val pochette: Boolean, val image: Boolean, val cible: String?, val conteneur: Boolean, val duree: Double)
 
     private fun ouvrir(fichier: File): Contenu? {
         val sortie = StringBuilder()
@@ -155,7 +174,7 @@ class Ffmpeg(
             "flac" -> "flac"
             else -> null
         }
-        return Contenu(tags, pochettes.isNotEmpty(), films.isNotEmpty(), cible, cible !in setOf("opus", "ogg") || "ogg" in conteneur)
+        return Contenu(tags, pochettes.isNotEmpty(), films.isNotEmpty(), cible, cible !in setOf("opus", "ogg") || "ogg" in conteneur, json.objet("format")?.texte("duration")?.toDoubleOrNull() ?: 0.0)
     }
 
     override fun lire(fichier: File): Lecture? {
@@ -168,7 +187,10 @@ class Ffmpeg(
             Champ.ARTISTE_ALBUM -> tags["album_artist"] ?: tags["albumartist"]
             else -> tags[champ.cle]
         }
-        return Lecture(Champ.entries.mapNotNull { c -> trouver(c)?.let { c to it } }.toMap(), contenu.pochette, contenu.image, contenu.cible, contenu.conteneur && contenu.cible == fichier.extension.lowercase())
+        return Lecture(
+            Champ.entries.mapNotNull { c -> trouver(c)?.let { c to it } }.toMap(), contenu.pochette, contenu.image, contenu.cible, contenu.conteneur && contenu.cible == fichier.extension.lowercase(),
+            contenu.duree, tags["comment"]?.let(ORIGINE::matchEntire)?.groupValues?.get(1),
+        )
     }
 
     override fun ecouter(fichier: File): Ecoute? {
@@ -254,6 +276,8 @@ class Ffmpeg(
     private fun echapper(texte: String) = texte.replace(Regex("""[=;#\\\n]""")) { "\\" + it.value }
 
     private companion object {
+        /** Commentaire que la récolte écrit dans chaque morceau. */
+        val ORIGINE = Regex("""https://youtu\.be/([\w-]{11})""")
         /** Écrites par ffmpeg lui-même, ou propres au conteneur. */
         val SANS_INTERET = setOf("encoder", "major_brand", "minor_version", "compatible_brands", "creation_time", "handler_name", "vendor_id", "language", "metadata_block_picture")
         val SIGNATURES = listOf(byteArrayOf(-1, -40, -1), byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47))

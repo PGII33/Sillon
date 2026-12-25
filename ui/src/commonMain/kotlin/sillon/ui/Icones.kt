@@ -34,6 +34,18 @@ internal object Icones {
     val Annuler = icone("M8 5l-4 4l4 4M4 9h10a5 5 0 0 1 0 10h-5")
     val Scanner = icone("M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0 -13zM15.3 15.3l5.2 5.2")
 
+    val Conseils = icone("M12 3.5l1.9 5.1l5.1 1.9l-5.1 1.9l-1.9 5.1l-1.9 -5.1l-5.1 -1.9l5.1 -1.9zM19 16v5M16.5 18.5h5")
+    val Actualiser = icone("M19.5 12a7.5 7.5 0 1 1 -2.2 -5.3l2.2 2.3M19.5 4.5v4.5h-4.5")
+    val PlusTard = icone("M7 4h10v16l-5 -4l-5 4z")
+    val Remettre = icone("M12 5v14M5 12h14")
+    val Lire = icone("M8 5.5v13l10.5 -6.5z")
+    val Pause = icone("M8.5 5.5v13M15.5 5.5v13")
+    val Suivant = icone("M6 6v12l9 -6zM18.5 6v12")
+    val Precedent = icone("M18 6v12l-9 -6zM5.5 6v12")
+    val Melanger = icone("M4 7h2.5c5 0 5.5 10 10.5 10h3M4 17h2.5c1.6 0 2.8 -1 3.7 -2.4M13.3 9.4c0.9 -1.4 2.1 -2.4 3.7 -2.4h3M17.5 4.5l2.5 2.5l-2.5 2.5M17.5 14.5l2.5 2.5l-2.5 2.5")
+    val Fermer = icone("M6 6l12 12M18 6l-12 12")
+    val EnLecture = icone("M5 14v5M10 8v11M15 11v8M20 5v14")
+
     private fun icone(trace: String) = ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
         .addPath(addPathNodes(trace), stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round).build()
 }

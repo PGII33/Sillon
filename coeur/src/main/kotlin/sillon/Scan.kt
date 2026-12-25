@@ -9,9 +9,11 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Ce que porte déjà un morceau. [tags] : noms de [Champ] seulement. [image] : vraie piste vidéo, pas une pochette.
  * [cible] : extension que ce son devrait avoir, nulle si Sillon ne sait pas l'étiqueter. [conforme] : il l'a déjà, dans le bon conteneur.
+ * [duree] en secondes, d'après l'en-tête du fichier. [video] : celle dont Sillon l'a tiré.
  */
 data class Lecture(
     val tags: Map<Champ, String>, val pochette: Boolean, val image: Boolean, val cible: String? = null, val conforme: Boolean = true,
+    val duree: Double = 0.0, val video: String? = null,
 )
 
 /** Les métadonnées que Sillon sait proposer. [cle] : nom chez ffmpeg. */

@@ -67,3 +67,8 @@ internal fun identiteComparable(m: TitreArtiste): String {
     val artiste = mots(m.artiste.replace(INVITE, "").split(Regex("""\s*[&,]\s*|\s+(x|vs)\s+""")).first()).replace(" ", "")
     return if (titre.isEmpty() || artiste.isEmpty() || m.artiste == ARTISTE_INCONNU) "" else "$artiste $titre"
 }
+
+private val REMASTER = Regex("""\s+-\s+(\d{4}\s+)?(digital(ly)?\s+)?remaster.*$""", RegexOption.IGNORE_CASE)
+/** « Titre - 2011 Remaster » : le même morceau. */
+internal fun sansRemaster(titre: String) = titre.replace(REMASTER, "")
+internal fun identiteDe(titre: String, artiste: String) = identiteComparable(TitreArtiste(sansRemaster(titre), artiste))

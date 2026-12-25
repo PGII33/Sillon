@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.dp
 
 private val Onglet.icone: ImageVector get() = when (this) {
     Onglet.Recolte -> Icones.Recolte
+    Onglet.Conseils -> Icones.Conseils
+    Onglet.Ecouter -> Icones.Note
     Onglet.Verifier -> Icones.Verifier
     Onglet.Bibliotheque -> Icones.Bibliotheque
 }
@@ -39,7 +41,7 @@ fun App(vue: Vue, police: FontFamily = FontFamily.Default, sombre: Boolean = isS
     // La récolte quotidienne ou la commande ont pu travailler pendant que la fenêtre était derrière,
     // et une récolte peut découvrir que la connexion a expiré.
     LaunchedEffect(devant, recolte.enCours, recolte.sorts.size) { vue.relire(); vue.relireRecoltes() }
-    LaunchedEffect(devant, acces, vue.bibliotheque, recolte.enCours) { if (acces) vue.relireBibliotheque() }
+    LaunchedEffect(devant, acces, vue.bibliotheque, recolte.enCours) { if (acces) { vue.relireBibliotheque(); vue.relireCatalogue() } }
     recolte.question?.let { Demande(it, vue.atelier::repondre) }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -67,13 +69,14 @@ private fun Ecrans(vue: Vue, bulle: SnackbarHostState, large: Boolean) {
                     if (ecran == null) Text(vue.onglet.titre, Modifier.padding(start = if (large) 8.dp else 0.dp), style = MaterialTheme.typography.headlineMedium)
                     else Text(if (ecran == Ecran.Examen) titreExamen(vue) else ecran.titre, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
-                navigationIcon = { if (ecran != null) BoutonIcone(Icones.Retour, "Retour", vue::retour) },
+                navigationIcon = { if (ecran != null) BoutonIcone(Icones.Retour, "Retour", action = vue::retour) },
                 actions = {
                     if (ecran == null) {
                         if (vue.onglet == Onglet.Recolte && vue.connecte) {
-                            BoutonIcone(Icones.Playlists, "Playlists à vider", vue::ouvrirPlaylists)
-                            BoutonIcone(Icones.Historique, "Historique des retraits", vue::ouvrirHistorique)
+                            BoutonIcone(Icones.Playlists, "Playlists à vider", action = vue::ouvrirPlaylists)
+                            BoutonIcone(Icones.Historique, "Historique des retraits", action = vue::ouvrirHistorique)
                         }
+                        if (vue.onglet == Onglet.Conseils) BoutonIcone(Icones.Actualiser, "Actualiser") { vue.chercherConseils(force = true) }
                         if (!large) BoutonIcone(Icones.Reglages, "Réglages") { vue.ouvrir(Ecran.Reglages) }
                     }
                 },
@@ -88,6 +91,7 @@ private fun Ecrans(vue: Vue, bulle: SnackbarHostState, large: Boolean) {
             if (ecran != Ecran.Examen) Column {
                 val barre = !large
                 Activite(vue, if (barre) Modifier else Modifier.windowInsetsPadding(zone.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)))
+                if (ecran != Ecran.Lecture) MiniLecteur(vue, if (barre) Modifier else Modifier.windowInsetsPadding(zone.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)))
                 if (barre) BarreDuBas(vue)
             }
         },
@@ -110,8 +114,12 @@ private fun Ecrans(vue: Vue, bulle: SnackbarHostState, large: Boolean) {
                     Ecran.Rangements -> EcranRangements(vue, marges)
                     Ecran.Retouches -> EcranRetouches(vue, marges)
                     Ecran.Exclusions -> EcranExclusions(vue, marges)
+                    Ecran.Lecture -> EcranLecture(vue, marges)
+                    Ecran.Album -> EcranAlbum(vue, marges)
                     null -> when (onglet) {
                         Onglet.Recolte -> EcranRecolte(vue, marges)
+                        Onglet.Conseils -> EcranConseils(vue, marges)
+                        Onglet.Ecouter -> EcranEcouter(vue, marges)
                         Onglet.Verifier -> EcranVerifier(vue, marges)
                         Onglet.Bibliotheque -> EcranBibliotheque(vue, marges)
                     }
@@ -153,11 +161,13 @@ private fun BarreLaterale(vue: Vue) = NavigationRail(Modifier.fillMaxHeight(), c
 private fun Activite(vue: Vue, modifier: Modifier) {
     val s by vue.etabli.suivi.collectAsState()
     val r by vue.atelier.suivi.collectAsState()
+    val c by vue.conseiller.suivi.collectAsState()
     Column(modifier) {
         s.travail?.let { travail ->
             val total = s.total?.takeIf { it > 0 }
             Tache(if (total == null) travail else "$travail : ${s.fait} sur $total", total?.let { s.fait.toFloat() / it }, "Arrêter", vue.etabli::arreter)
         }
+        if (c.enCours.isNotEmpty()) Tache(c.etape ?: "Téléchargement : ${c.fait} sur ${c.total}", if (c.etape == null && c.total > 0) c.fait.toFloat() / c.total else null, "Arrêter", vue.conseiller::arreter)
         vue.occupation?.let { Tache(it, null, "Annuler", vue::abandonner) }
         // Sur l'onglet Récolte, le bloc de tête la montre déjà.
         if (r.enCours && (vue.onglet != Onglet.Recolte || vue.ecran != null)) {
