@@ -90,12 +90,14 @@ stdenvNoCC.mkDerivation {
     })
   ];
 
+  # Sans langue définie, comme dans certaines tâches de fond, Java ne sait pas lire les noms accentués.
   # Mêmes options Java que bureau/build.gradle.kts.
   installPhase = ''
     runHook preInstall
     install -Dm644 ${./sillon.svg} $out/share/icons/hicolor/scalable/apps/sillon.svg
     makeWrapper ${lib.getExe jre} $out/bin/sillon \
       --add-flags "-XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xshare:auto -cp '${jars}/*' sillon.bureau.MainKt" \
+      --run '[ -n "$LC_ALL$LC_CTYPE$LANG" ] || export LC_CTYPE=C.UTF-8' \
       --prefix PATH : ${lib.makeBinPath [ yt-dlp ffmpeg-headless deno ]} \
       --suffix PATH : ${lib.makeBinPath [ xdg-utils ]} \
       --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath libsFenetre}
