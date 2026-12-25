@@ -47,15 +47,32 @@ in
       services.sillon = {
         description = "Récolte quotidienne de Sillon";
         # Rien à faire pour qui n'a pas activé de playlist.
-        unitConfig.ConditionFileNotEmpty = "%E/sillon/sources.tsv";
+        unitConfig = {
+          ConditionFileNotEmpty = "%E/sillon/sources.tsv";
+          StartLimitIntervalSec = "6h";
+          StartLimitBurst = 4;
+        };
+        # Seulement après le dernier essai.
+        onFailure = [ "sillon-echec.service" ];
         serviceConfig = {
           Type = "oneshot";
           ExecStart = "${lib.getExe cfg.package} recolter";
           # 2 : certaines vidéos n'ont pas pu être acquises, elles restent dans la playlist.
           SuccessExitStatus = 2;
+          # Rattrapée à l'ouverture de session, elle peut devancer le réseau.
+          Restart = "on-failure";
+          RestartSec = "10min";
           Nice = 10;
           IOSchedulingClass = "idle";
         };
+      };
+      services.sillon-echec = {
+        description = "Signale l'échec de la récolte quotidienne";
+        serviceConfig.Type = "oneshot";
+        script = ''
+          ${lib.getExe pkgs.libnotify} -a Sillon -i sillon "La récolte quotidienne a échoué" \
+            "Ouvre Sillon et lance une récolte pour voir pourquoi. Souvent, il suffit de reconnecter Google."
+        '';
       };
       timers.sillon = {
         wantedBy = [ "timers.target" ];
