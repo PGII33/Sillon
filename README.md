@@ -48,12 +48,13 @@ sillon annuler                 # rend un fichier à l’octet près, pendant 90 
 
 ## Android
 
-Android 10 ou plus récent. `./gradlew :android:assembleDebug` produit `android/build/outputs/apk/debug/android-arm64-v8a-debug.apk`, à installer sur le téléphone. L'écran Récolte guide la première utilisation : le même `client_secret.json` que sur PC, la connexion Google, l'accès aux fichiers et le choix des playlists. La clé AcoustID s'ajoute dans les Réglages.
+Android 10 ou plus récent. `./gradlew :android:assembleDebug` produit `android/build/outputs/apk/debug/android-arm64-v8a-debug.apk`, à installer sur le téléphone. L'écran Récolte guide la première utilisation : le même `client_secret.json` que sur PC, la connexion Google, l'accès aux fichiers et le choix des playlists. La clé AcoustID s'ajoute dans les réglages, derrière l'icône en haut à droite.
 
 ## Projet
 
 - Vocabulaire : [GLOSSARY.md](GLOSSARY.md)
 - Décisions : [docs/adr](docs/adr)
+- Interface : [PRODUCT.md](PRODUCT.md) et [DESIGN.md](DESIGN.md)
 - Spécification et tâches : issues GitHub
 
 Licence : GPL-3.0.

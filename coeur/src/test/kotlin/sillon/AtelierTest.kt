@@ -48,6 +48,7 @@ class AtelierTest {
         video("a"); video("b")
         assertTrue(atelier.recolter())
         val s = atelier.suivi.value
+        assertEquals(2, espace.recoltes().single().sorts.size)
         assertEquals(2, s.total); assertEquals(2, s.sorts.size); assertEquals(2, s.bilan!!.retraits.faits); assertFalse(s.enCours)
     }
 

@@ -48,10 +48,12 @@ data class Proposition(
     private companion object { val LIES_A_L_ALBUM = setOf(Champ.PISTE, Champ.ARTISTE_ALBUM, Champ.POCHETTE) }
 }
 
+internal fun dossierPochettes(donnees: File) = File(donnees, "pochettes")
+
 /** Résultats des scans, gardés sur disque hors de la bibliothèque. [concerne] : écarte les fichiers qui n'en font plus partie. */
 class Propositions(donnees: File, private val concerne: (File) -> Boolean = { true }) {
     private val lignes = LignesSures(File(donnees, "propositions.jsonl"))
-    private val dossierPochettes = File(donnees, "pochettes")
+    private val dossierPochettes = dossierPochettes(donnees)
     private val toutes = lignes.lire(::lire).associateByTo(LinkedHashMap()) { it.fichier }
 
     @Synchronized operator fun get(fichier: File): Proposition? = toutes[fichier]

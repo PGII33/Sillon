@@ -4,9 +4,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import sillon.*
 import java.io.File
-import java.io.IOException
 
 /** Ce que l'interface demande au système. */
 interface Plateforme {
@@ -21,14 +22,17 @@ interface Plateforme {
     suspend fun choisirJson(): String?
     /** Exécute [action] sans que le système suspende l'appli, même si le navigateur passe devant. */
     suspend fun <T> enFond(message: String, action: () -> T): T
-    /** Image JPEG ou PNG. */
-    fun decoder(image: ByteArray): ImageBitmap
+    /** Image JPEG ou PNG, réduite si elle dépasse nettement [cote] pixels. */
+    fun decoder(image: ByteArray, cote: Int): ImageBitmap
     /** Null si le système ne propose pas de récolte quotidienne ici. */
     val programmerQuotidienne: ((Boolean) -> Unit)?
 }
 
+enum class Onglet(val titre: String) { Recolte("Récolte"), Verifier("À vérifier"), Bibliotheque("Bibliothèque") }
+
+/** Écrans ouverts par-dessus un onglet. */
 enum class Ecran(val titre: String) {
-    Playlists("Playlists à vider"), Historique("Historique"), Propositions("Métadonnées proposées"), Reparations("Extensions à réparer"),
+    Reglages("Réglages"), Playlists("Playlists à vider"), Historique("Historique des retraits"), Examen("Vérification"), Reparations("Extensions à réparer"),
     Doublons("Doublons"), Rangements("Rangement"), Retouches("Modifications faites"), Exclusions("Dossiers ignorés"),
 }
 
@@ -36,11 +40,20 @@ enum class Ecran(val titre: String) {
 class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val plateforme: Plateforme) {
     private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    /** Sous-écran ouvert, ou null pour les onglets. */
-    var ecran by mutableStateOf<Ecran?>(null)
-    /** Morceau dont on regarde la proposition, dans [Ecran.Propositions]. */
+    var onglet by mutableStateOf(Onglet.Recolte); private set
+    private val pile = mutableStateListOf<Ecran>()
+    /** Écran ouvert, ou null pour l'onglet lui-même. */
+    val ecran: Ecran? get() = pile.lastOrNull()
+    /** Morceau dont on regarde la proposition, dans [Ecran.Examen]. */
     var examinee by mutableStateOf<File?>(null)
-    fun retour() { if (examinee != null) examinee = null else ecran = null }
+
+    fun aller(vers: Onglet) { pile.clear(); onglet = vers }
+    fun ouvrir(e: Ecran) { if (ecran != e) pile += e }
+    val peutRevenir: Boolean get() = pile.isNotEmpty() || onglet != Onglet.Recolte
+    fun retour() { if (pile.isNotEmpty()) pile.removeAt(pile.lastIndex) else onglet = Onglet.Recolte }
+    fun examiner(p: Proposition) { examinee = p.fichier; ouvrir(Ecran.Examen) }
+
+    val pochettes = Pochettes(etabli::pochette, plateforme::decoder)
     /** Message passager, montré une fois. */
     var message by mutableStateOf<String?>(null)
     /** Erreur, montrée jusqu'à ce que l'utilisateur l'ait vue : elle peut arriver pendant que le navigateur est devant. */
@@ -54,6 +67,10 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val plat
         private set
 
     var client by mutableStateOf(false); private set
+    /** Les dernières récoltes, ou null tant qu'elles ne sont pas lues. */
+    var recoltes by mutableStateOf<List<Passage>?>(null); private set
+    fun relireRecoltes() { portee.launch { recoltes = aCote { espace.recoltes() } } }
+
     var connecte by mutableStateOf(false); private set
     var sources by mutableStateOf(emptyList<PlaylistSource>()); private set
     var bibliotheque by mutableStateOf<File?>(null); private set
@@ -82,9 +99,7 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val plat
         if (occupation != null) return
         occupation = quoi
         travail = portee.launch {
-            try { action() } catch (e: CancellationException) { throw e } catch (e: IOException) {
-                erreur = "Réseau ou fichier inaccessible : ${e.message ?: e.javaClass.simpleName}"
-            } catch (e: Exception) { erreur = e.message ?: e.javaClass.simpleName } finally { occupation = null; relire() }
+            try { action() } catch (e: CancellationException) { throw e } catch (e: Exception) { erreur = expliquer(e) } finally { occupation = null; relire() }
         }
     }
 
@@ -107,7 +122,7 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val plat
     }
 
     fun ouvrirPlaylists() {
-        ecran = Ecran.Playlists
+        ouvrir(Ecran.Playlists)
         agir("Lecture de tes playlists") { playlists = aCote { espace.youtube().miennes() } }
     }
 
@@ -117,7 +132,7 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val plat
     }
 
     fun ouvrirHistorique() {
-        ecran = Ecran.Historique
+        ouvrir(Ecran.Historique)
         retraits = null
         agir(null) { retraits = lireRetraits() }
     }
@@ -132,17 +147,23 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val plat
 
     // ---- Bibliothèque
 
+    /** L'établi refuse une seconde tâche : on attend son tour, sinon une demande serait perdue sans rien dire. */
+    private val tour = Mutex()
+
     /** [long] : doit continuer écran éteint. */
-    private fun surEtabli(long: String?, action: Etabli.() -> Unit) {
+    private fun surEtabli(long: String, action: Etabli.() -> Unit) {
         portee.launch {
-            if (long != null) plateforme.enFond(long) { etabli.action() } else aCote { etabli.action() }
+            tour.withLock { plateforme.enFond(long) { etabli.action() } }
             val s = etabli.suivi.value
             s.erreur?.let { erreur = it }
             s.bilan?.let { message = it }
         }
     }
 
-    fun relireBibliotheque() { portee.launch { aCote { etabli.relire() } } }
+    /** Inutile si un travail est en cours : il relit tout en finissant. */
+    fun relireBibliotheque() {
+        portee.launch { if (tour.tryLock()) try { aCote { etabli.relire() } } finally { tour.unlock() } }
+    }
     fun scanner() = surEtabli("Scan") { scanner() }
     fun appliquerSures() = surEtabli("Écriture des métadonnées") { appliquerSures() }
     fun reparer(abandonnerVideo: Boolean = false) = surEtabli("Réparation") { reparer(abandonnerVideo) }
@@ -150,17 +171,29 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val plat
     fun ranger(liste: List<Rangement>) = surEtabli("Rangement") { ranger(liste) }
     fun annulerRetouches(liste: List<Retouche>) = surEtabli("Annulation") { annuler(liste) }
 
+    /** Morceaux déjà tranchés, dont l'écriture attend son tour. */
+    private val tranches = mutableStateListOf<File>()
+    val ecritEnFond: Boolean get() = tranches.isNotEmpty()
+
+    /** Ce qui attend un avis : d'abord ce qui en a vraiment besoin, puis ce qu'il faut réparer avant, puis ce qui est sûr. */
+    fun aVerifier(s: SuiviBibliotheque): List<Proposition> =
+        s.propositions.filter { it.fichier !in tranches }.sortedBy { if (it.prete) 2 else if (it.cible != null) 1 else 0 }
+
+    /** L'écriture se fait en fond : on peut trancher le suivant sans attendre. */
     fun trancher(p: Proposition, changements: List<Changement>) {
+        tranches += p.fichier
         portee.launch {
-            aCote { etabli.trancher(p, changements) }
-            // L'écran montre déjà le morceau suivant : un refus doit se voir.
+            try {
+                tour.withLock { aCote { etabli.trancher(p, changements) } }
+            } finally { tranches -= p.fichier }
+            // L'écran montre déjà un autre morceau : un refus doit se voir.
             val s = etabli.suivi.value
             (s.erreur ?: s.remarques.firstOrNull())?.let { erreur = it }
         }
     }
 
     fun ouvrirExclusions() {
-        ecran = Ecran.Exclusions
+        ouvrir(Ecran.Exclusions)
         portee.launch {
             dossiers = aCote { bibliotheque?.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith(".") }.map { it.name } }
         }

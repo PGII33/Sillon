@@ -21,6 +21,8 @@ class Espace(private val config: File, val donnees: File, private val parDefaut:
     val sources = PlaylistsSources(File(config, "sources.tsv"))
     val clesAcoustId = ClesAcoustId(fichierCle, File(config, "acoustid_utilisateur"))
     fun historique() = historique(donnees)
+    /** Les dernières récoltes, faites ici ou par la commande, la plus récente d'abord. */
+    fun recoltes(combien: Int = 40): List<Passage> = Passages(donnees).derniers(combien)
     fun metadonnees() = Metadonnees(File(donnees, "cache"), clesAcoustId)
 
     // ---- Google
@@ -75,6 +77,8 @@ class Espace(private val config: File, val donnees: File, private val parDefaut:
         val exclus = dossier?.let { d -> exclusions.map { File(d, it).normalize() } }.orEmpty()
         return Propositions(donnees) { f -> dossier != null && f.startsWith(dossier) && exclus.none(f::startsWith) }
     }
+    /** Image d'un changement de pochette, sans relire toutes les propositions. */
+    fun pochetteProposee(c: Changement) = File(dossierPochettes(donnees), c.apres)
     fun retouches(bibliotheque: Bibliotheque, audio: OutilsAudio, propositions: Propositions) = Retouches(donnees, bibliotheque, audio, propositions)
 
     // ---- Réglages

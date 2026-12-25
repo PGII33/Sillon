@@ -1,22 +1,30 @@
 package sillon.ui
 
-import androidx.compose.foundation.background
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-private enum class Onglet(val titre: String) { Recolte("Récolte"), Bibliotheque("Bibliothèque"), Reglages("Réglages") }
+private val Onglet.icone: ImageVector get() = when (this) {
+    Onglet.Recolte -> Icones.Recolte
+    Onglet.Verifier -> Icones.Verifier
+    Onglet.Bibliotheque -> Icones.Bibliotheque
+}
 
-/** [couleurs] : celles du système quand il en propose. */
+/** [police] : Roboto. Android l'a déjà, le bureau la fournit. */
 @Composable
-fun App(vue: Vue, couleurs: ColorScheme? = null) {
-    var onglet by rememberSaveable { mutableStateOf(Onglet.Recolte) }
+fun App(vue: Vue, police: FontFamily = FontFamily.Default, sombre: Boolean = isSystemInDarkTheme()) = Theme(police, sombre) {
     val bulle = remember { SnackbarHostState() }
     vue.message?.let { texte ->
         LaunchedEffect(texte) { bulle.showSnackbar(texte, duration = SnackbarDuration.Long); if (vue.message == texte) vue.message = null }
@@ -24,57 +32,148 @@ fun App(vue: Vue, couleurs: ColorScheme? = null) {
     vue.erreur?.let { texte ->
         LaunchedEffect(texte) { bulle.showSnackbar(texte, "Fermer", duration = SnackbarDuration.Indefinite); vue.erreur = null }
     }
-    MaterialTheme(couleurs ?: if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-        Scaffold(
-            topBar = {
-                Column(Modifier.background(MaterialTheme.colorScheme.background).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
-                    val ecran = vue.ecran
-                    if (ecran == null) PrimaryTabRow(onglet.ordinal) {
-                        Onglet.entries.forEach { Tab(it == onglet, { onglet = it }, text = { Text(it.titre, maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
-                    } else Row(Modifier.fillMaxWidth().height(56.dp).padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(vue::retour) { Text("Retour") }
-                        Text(ecran.titre, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
-                    }
-                    val s by vue.etabli.suivi.collectAsState()
-                    s.travail?.let { travail ->
-                        val total = s.total
-                        if (total == null || total == 0) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        else LinearProgressIndicator({ s.fait.toFloat() / total }, Modifier.fillMaxWidth())
-                        Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (total == null) travail else "$travail : ${s.fait} sur $total", Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
-                            TextButton(vue.etabli::arreter) { Text("Arrêter") }
-                        }
-                    }
-                    vue.occupation?.let {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(it, Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
-                            TextButton(vue::abandonner) { Text("Annuler") }
-                        }
-                    }
+
+    val recolte by vue.atelier.suivi.collectAsState()
+    val acces by vue.plateforme.accesFichiers.collectAsState()
+    val devant = LocalWindowInfo.current.isWindowFocused
+    // La récolte quotidienne ou la commande ont pu travailler pendant que la fenêtre était derrière,
+    // et une récolte peut découvrir que la connexion a expiré.
+    LaunchedEffect(devant, recolte.enCours, recolte.sorts.size) { vue.relire(); vue.relireRecoltes() }
+    LaunchedEffect(devant, acces, vue.bibliotheque, recolte.enCours) { if (acces) vue.relireBibliotheque() }
+    recolte.question?.let { Demande(it, vue.atelier::repondre) }
+
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        BoxWithConstraints {
+            val large = maxWidth >= 600.dp
+            CompositionLocalProvider(LocalLarge provides large) {
+                Row {
+                    if (large) BarreLaterale(vue)
+                    Ecrans(vue, bulle, large)
                 }
-            },
-            snackbarHost = { SnackbarHost(bulle) },
-            contentWindowInsets = WindowInsets.safeDrawing,
-        ) { marges ->
-            Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
-                val cadre = Modifier.widthIn(max = 720.dp).fillMaxSize()
-                when (vue.ecran) {
-                    Ecran.Playlists -> EcranPlaylists(vue, marges, cadre)
-                    Ecran.Historique -> EcranHistorique(vue, marges, cadre)
-                    Ecran.Propositions -> EcranPropositions(vue, marges, cadre)
-                    Ecran.Reparations -> EcranReparations(vue, marges, cadre)
-                    Ecran.Doublons -> EcranDoublons(vue, marges, cadre)
-                    Ecran.Rangements -> EcranRangements(vue, marges, cadre)
-                    Ecran.Retouches -> EcranRetouches(vue, marges, cadre)
-                    Ecran.Exclusions -> EcranExclusions(vue, marges, cadre)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Ecrans(vue: Vue, bulle: SnackbarHostState, large: Boolean) {
+    val zone = if (large) WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End) else WindowInsets.safeDrawing
+    val ecran = vue.ecran
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    if (ecran == null) Text(vue.onglet.titre, Modifier.padding(start = if (large) 8.dp else 0.dp), style = MaterialTheme.typography.headlineMedium)
+                    else Text(if (ecran == Ecran.Examen) titreExamen(vue) else ecran.titre, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                },
+                navigationIcon = { if (ecran != null) BoutonIcone(Icones.Retour, "Retour", vue::retour) },
+                actions = {
+                    if (ecran == null) {
+                        if (vue.onglet == Onglet.Recolte && vue.connecte) {
+                            BoutonIcone(Icones.Playlists, "Playlists à vider", vue::ouvrirPlaylists)
+                            BoutonIcone(Icones.Historique, "Historique des retraits", vue::ouvrirHistorique)
+                        }
+                        if (!large) BoutonIcone(Icones.Reglages, "Réglages") { vue.ouvrir(Ecran.Reglages) }
+                    }
+                },
+                windowInsets = zone.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
+        },
+        bottomBar = {
+            // La vérification a sa propre barre d'actions.
+            if (ecran != Ecran.Examen) Column {
+                val barre = !large
+                Activite(vue, if (barre) Modifier else Modifier.windowInsetsPadding(zone.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)))
+                if (barre) BarreDuBas(vue)
+            }
+        },
+        snackbarHost = { SnackbarHost(bulle) },
+        contentWindowInsets = zone,
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { marges ->
+        AnimatedContent(
+            vue.onglet to ecran,
+            transitionSpec = { fadeIn(tween(200, 60)) togetherWith fadeOut(tween(90)) using null },
+        ) { (onglet, ouvert) ->
+            Box(Modifier.fillMaxSize()) {
+                when (ouvert) {
+                    Ecran.Reglages -> EcranReglages(vue, marges)
+                    Ecran.Playlists -> EcranPlaylists(vue, marges)
+                    Ecran.Historique -> EcranHistorique(vue, marges)
+                    Ecran.Examen -> EcranExamen(vue, marges)
+                    Ecran.Reparations -> EcranReparations(vue, marges)
+                    Ecran.Doublons -> EcranDoublons(vue, marges)
+                    Ecran.Rangements -> EcranRangements(vue, marges)
+                    Ecran.Retouches -> EcranRetouches(vue, marges)
+                    Ecran.Exclusions -> EcranExclusions(vue, marges)
                     null -> when (onglet) {
-                        Onglet.Recolte -> EcranRecolte(vue, marges, cadre)
-                        Onglet.Bibliotheque -> EcranBibliotheque(vue, marges, cadre)
-                        Onglet.Reglages -> EcranReglages(vue, marges, cadre)
+                        Onglet.Recolte -> EcranRecolte(vue, marges)
+                        Onglet.Verifier -> EcranVerifier(vue, marges)
+                        Onglet.Bibliotheque -> EcranBibliotheque(vue, marges)
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun IconeOnglet(vue: Vue, o: Onglet) {
+    val s by vue.etabli.suivi.collectAsState()
+    val n = vue.aVerifier(s).size
+    if (o != Onglet.Verifier || n == 0) Icon(o.icone, null)
+    else BadgedBox({ Badge(Modifier.semantics { contentDescription = "$n en attente" }) { Text(if (n > 999) "999+" else "$n") } }) { Icon(o.icone, null) }
+}
+
+@Composable
+private fun BarreDuBas(vue: Vue) = NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+    Onglet.entries.forEach { o ->
+        NavigationBarItem(o == vue.onglet, { vue.aller(o) }, { IconeOnglet(vue, o) }, label = { Text(o.titre, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+    }
+}
+
+@Composable
+private fun BarreLaterale(vue: Vue) = NavigationRail(Modifier.fillMaxHeight(), containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+    Spacer(Modifier.height(8.dp))
+    val reglages = vue.ecran == Ecran.Reglages
+    Onglet.entries.forEach { o ->
+        NavigationRailItem(o == vue.onglet && !reglages, { vue.aller(o) }, { IconeOnglet(vue, o) }, label = { Text(o.titre) })
+    }
+    Spacer(Modifier.weight(1f))
+    NavigationRailItem(reglages, { vue.ouvrir(Ecran.Reglages) }, { Icon(Icones.Reglages, null) }, label = { Text("Réglages") })
+    Spacer(Modifier.height(8.dp))
+}
+
+/** Ce qui tourne, visible depuis tous les écrans, juste au-dessus de la navigation. */
+@Composable
+private fun Activite(vue: Vue, modifier: Modifier) {
+    val s by vue.etabli.suivi.collectAsState()
+    val r by vue.atelier.suivi.collectAsState()
+    Column(modifier) {
+        s.travail?.let { travail ->
+            val total = s.total?.takeIf { it > 0 }
+            Tache(if (total == null) travail else "$travail : ${s.fait} sur $total", total?.let { s.fait.toFloat() / it }, "Arrêter", vue.etabli::arreter)
+        }
+        vue.occupation?.let { Tache(it, null, "Annuler", vue::abandonner) }
+        // Sur l'onglet Récolte, le bloc de tête la montre déjà.
+        if (r.enCours && (vue.onglet != Onglet.Recolte || vue.ecran != null)) {
+            val total = r.total?.takeIf { it > 0 && r.etape == null }
+            Tache("Récolte : " + (r.etape?.replaceFirstChar { it.lowercase() } ?: "${r.sorts.size} sur ${r.total}"), total?.let { r.sorts.size.toFloat() / it }, "Arrêter", vue.atelier::arreter)
+        }
+    }
+}
+
+@Composable
+private fun Tache(texte: String, avance: Float?, bouton: String, action: () -> Unit) = Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+    Column {
+        if (avance == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator({ avance }, Modifier.fillMaxWidth(), drawStopIndicator = {})
+        Row(Modifier.padding(start = 16.dp, end = 8.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(texte, Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+            TextButton(action) { Text(bouton) }
         }
     }
 }
