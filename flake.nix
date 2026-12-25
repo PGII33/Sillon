@@ -4,7 +4,7 @@
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs =
-    { nixpkgs, ... }:
+    { self, nixpkgs, ... }:
     let
       system = "x86_64-linux";
       pkgs = import nixpkgs {
@@ -46,6 +46,12 @@
       libsFenetre = with pkgs; [ libGL fontconfig freetype libx11 libxext libxrender libxtst libxi libxrandr libxcursor stdenv.cc.cc.lib ];
     in
     {
+      packages.${system} = rec {
+        sillon = pkgs.callPackage ./nix/paquet.nix { inherit libsFenetre; };
+        default = sillon;
+      };
+      nixosModules.default = import ./nix/module.nix self;
+
       devShells.${system}.default = pkgs.mkShell {
         packages = [ pkgs.jdk21 pkgs.gradle_9 android.androidsdk emulateur pkgs.ffmpeg pkgs.yt-dlp pkgs.deno ];
         LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath libsFenetre;

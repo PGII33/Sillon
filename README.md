@@ -15,6 +15,19 @@ nix develop
 
 ## PC
 
+Sur NixOS, avec ce dépôt en entrée du flake (`sillon.url = "git+ssh://git@github.com/PGII33/Sillon"`) :
+
+```nix
+imports = [ inputs.sillon.nixosModules.default ];
+programs.sillon = {
+  enable = true;
+  ytDlp = pkgs.unstable.yt-dlp;    # suit les mises à jour du système
+  quotidienne.enable = true;       # facultatif : une récolte par jour
+};
+```
+
+Ou sans rien installer : `nix run .#sillon -- interface`.
+
 `sillon interface` ouvre la fenêtre. Identifiants à importer dans l'appli, ou à placer dans `~/.config/sillon/` : `client_secret.json` (client OAuth « Application de bureau » de Google) et `acoustid_key` (clé d'application AcoustID).
 
 ```sh

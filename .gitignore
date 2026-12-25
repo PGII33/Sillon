@@ -19,3 +19,6 @@ client_secret*.json
 
 # Émulateur Android
 .avd/
+
+# Journaux de plantage de Java
+hs_err_pid*.log
