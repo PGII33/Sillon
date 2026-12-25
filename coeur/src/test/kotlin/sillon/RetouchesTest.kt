@@ -19,14 +19,16 @@ class RetouchesTest {
     private val original = "vieilles étiquettes\n".toByteArray() + son + "FIN".toByteArray()
     private val morceau = File(musique, "a.mp3").apply { writeBytes(original); setLastModified(1_500_000_000_000) }
     private var abime = false
-    private var vraie = "mp3"
+    private var vraie: String? = "mp3"
+    private var film = false
+    private var etiquettes = mapOf(Champ.ALBUM to "Album")
     private val audio = object : OutilsAudio {
         override fun ecouter(fichier: File) = error("inutile ici")
         override fun copierAvecTags(source: File, destination: File, fiche: Fiche) = error("inutile ici")
         override fun modifier(source: File, destination: File, tags: Map<Champ, String>, pochette: ByteArray?) =
             destination.writeBytes("$tags, une ligne bien plus longue\n".toByteArray() + (if (abime) son.copyOf(100) else son))
         override fun sceau(fichier: File) = fichier.readBytes().let { o -> val d = o.indexOf('\n'.code.toByte()) + 1; o.copyOfRange(d, minOf(o.size, d + son.size)).contentHashCode().toString() }
-        override fun lire(fichier: File) = Lecture(mapOf(Champ.ALBUM to "Album"), pochette = false, image = false, vraie)
+        override fun lire(fichier: File) = Lecture(etiquettes, pochette = false, image = film, vraie, fichier.extension == vraie)
     }
     private var maintenant = Instant.parse("2026-12-24T12:00:00Z")
     private val propositions = Propositions(donnees)
@@ -43,6 +45,13 @@ class RetouchesTest {
         retouches().annuler(r)
         assertContentEquals(original, morceau.readBytes()); assertEquals(1_500_000_000_000, morceau.lastModified())
         assertEquals(emptyList(), retouches().annulables()); assertEquals(emptyList(), sauvegardes())
+    }
+
+    @Test fun `les corrections non cochées restent proposées après l'application des sûres`() {
+        val correction = Changement(Champ.TITRE, "vieux", "neuf")
+        val p = proposition().let { it.copy(changements = it.changements + correction) }.also(propositions::noter)
+        retouches().appliquer(p, garderReste = true)
+        assertEquals(listOf(correction), propositions.enAttente().single().changements)
     }
 
     @Test fun `deux retouches s'annulent l'une après l'autre`() {
@@ -85,12 +94,67 @@ class RetouchesTest {
 
     @Test fun `un faux mp3 est refusé`() {
         vraie = "m4a"
-        assertContains(assertFailsWith<RetoucheRefusee> { retouches().appliquer(proposition()) }.message!!, "m4a")
+        assertContains(assertFailsWith<RetoucheRefusee> { retouches().appliquer(proposition()) }.message!!, "répare")
         assertContentEquals(original, morceau.readBytes())
     }
 
+    @Test fun `réparer change l'extension, garde la proposition et s'annule`() {
+        vraie = "m4a"; propositions.noter(proposition().copy(cible = "m4a"))
+        File(musique, "a.lrc").writeText("paroles")
+        retouches().reparer(morceau)
+        val m4a = File(musique, "a.m4a")
+        assertFalse(morceau.exists()); assertTrue(m4a.exists())
+        assertEquals(m4a, propositions.enAttente().single().fichier); assertNull(propositions[m4a]!!.cible)
+        retouches().appliquer(propositions.enAttente().single())
+        val t = retouches(); t.annulables().forEach(t::annuler)
+        assertFalse(m4a.exists()); assertContentEquals(original, morceau.readBytes()); assertEquals("m4a", propositions[morceau]!!.cible)
+        assertEquals("paroles", File(musique, "a.lrc").readText())
+    }
+
+    @Test fun `une vidéo n'est perdue qu'avec accord, un voisin n'est pas écrasé`() {
+        vraie = "m4a"; film = true; File(musique, "a.m4a").writeText("autre")
+        assertFailsWith<RetoucheRefusee> { retouches().reparer(morceau) }
+        assertEquals("a (2).m4a", retouches().reparer(morceau, abandonnerImage = true).vers.name)
+        assertEquals("autre", File(musique, "a.m4a").readText())
+    }
+
+    @Test fun `un morceau rangé ailleurs reste acquis, et revient à sa place`() {
+        val f = File(musique, "vrac/b.mp3").apply { parentFile.mkdirs(); writeBytes(original) }
+        Journal(File(donnees, "journal.jsonl")).noter(Avancement("v", Etat.ACQUIS, f.path))
+        val vers = File(musique, "Artiste/Album/04 Titre.mp3")
+        retouches().deplacer(f, vers)
+        assertFalse(f.parentFile.exists(), "le dossier vidé disparaît")
+        assertEquals(vers.path, Journal(File(donnees, "journal.jsonl"))["v"]!!.fichier)
+        retouches().let { it.annuler(it.annulables().single()) }
+        assertContentEquals(original, f.readBytes()); assertFalse(File(musique, "Artiste").exists())
+        assertEquals(f.path, Journal(File(donnees, "journal.jsonl"))["v"]!!.fichier)
+    }
+
+    @Test fun `les droits du fichier suivent un déplacement et son annulation`() {
+        fun droits(f: File) = java.nio.file.attribute.PosixFilePermissions.toString(java.nio.file.Files.getPosixFilePermissions(f.toPath()))
+        java.nio.file.Files.setPosixFilePermissions(morceau.toPath(), java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"))
+        val vers = File(musique, "x/c.mp3"); val r = retouches().deplacer(morceau, vers)
+        assertEquals("rw-------", droits(vers)); retouches().annuler(r); assertEquals("rw-------", droits(morceau))
+    }
+
+    @Test fun `seules des étiquettes fiables décident d'une place`() {
+        etiquettes = mapOf(Champ.TITRE to "Titre", Champ.ARTISTE to "Une chaîne")
+        assertNull(retouches().placeIdeale(morceau), "jamais confirmé")
+        propositions.noter(proposition().copy(changements = listOf(Changement(Champ.ARTISTE, "Une chaîne", "Artiste"))))
+        assertNull(retouches().placeIdeale(morceau), "à trancher d'abord")
+        retouches().classer(morceau)
+        assertEquals("Une chaîne/Titre.mp3", retouches().placeIdeale(morceau)!!.relativeTo(musique).path)
+    }
+
+    @Test fun `une coupure avant d'effacer l'ancien nom ne laisse pas deux copies`() {
+        val vers = File(musique, "c.mp3"); retouches().deplacer(morceau, vers)
+        val journal = File(donnees, "retouches.jsonl"); journal.writeText(journal.readLines().first() + "\n")
+        morceau.writeBytes(original)
+        assertEquals(1, retouches().annulables().size); assertFalse(morceau.exists()); assertTrue(vers.exists())
+    }
+
     @Test fun `un format sans étiquettes est refusé`() {
-        vraie = "webm"
+        vraie = null
         val f = File(musique, "b.webm").apply { writeText("x") }
         assertFailsWith<RetoucheRefusee> { retouches().appliquer(proposition(f)) }
     }

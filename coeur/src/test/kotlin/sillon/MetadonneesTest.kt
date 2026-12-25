@@ -74,11 +74,12 @@ class MetadonneesTest {
     @Test fun `l'album studio d'origine passe avant le reste`() {
         reconnu(
             "Content", "Spider ZED", groupe("Best of", "Album", 2015, secondaire = true), groupe("Tubes", "Album", 2014, artiste = "Various Artists"),
+            groupe("Nouvel an Setlist", "Album", 2012),
             groupe("Le single", "Single", 2016), groupe("Réédition", "Album", 2022), groupe("Original", "Album", 2017), groupe("Un EP", "EP", 2013),
         )
         val f = chercher()!!
         assertEquals("Original", f.album)
-        assertEquals(2013, f.annee, "année de la première sortie du morceau")
+        assertEquals(2012, f.annee, "année de la première sortie du morceau")
         assertEquals("IMAGE CAA", f.pochette!!.decodeToString())
     }
 

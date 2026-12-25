@@ -130,7 +130,7 @@ class Ffmpeg(
     private val programme: Programme = Programme("ffmpeg"),
     private val lecteur: Programme = Programme("ffprobe"),
 ) : OutilsAudio {
-    private class Contenu(val tags: Map<String, String>, val pochette: Boolean, val image: Boolean, val extension: String?)
+    private class Contenu(val tags: Map<String, String>, val pochette: Boolean, val image: Boolean, val cible: String?, val conteneur: Boolean)
 
     private fun ouvrir(fichier: File): Contenu? {
         val sortie = StringBuilder()
@@ -145,15 +145,15 @@ class Ffmpeg(
             .associate { (cle, valeur) -> cle.lowercase() to valeur.jsonPrimitive.content.trim() }.filterValues { it.isNotEmpty() }
         val (pochettes, films) = images.partition { it.objet("disposition")?.texte("attached_pic") == "1" }
         val conteneur = json.objet("format")?.texte("format_name").orEmpty().split(',')
-        val extension = when (son.texte("codec_name")) {
+        val cible = when (son.texte("codec_name")) {
             "mp3" -> "mp3"
             "aac", "alac" -> "m4a"
-            "opus" -> if ("ogg" in conteneur) "opus" else "webm"
-            "vorbis" -> if ("ogg" in conteneur) "ogg" else "webm"
+            "opus" -> "opus"
+            "vorbis" -> "ogg"
             "flac" -> "flac"
             else -> null
         }
-        return Contenu(tags, pochettes.isNotEmpty(), films.isNotEmpty(), extension)
+        return Contenu(tags, pochettes.isNotEmpty(), films.isNotEmpty(), cible, cible !in setOf("opus", "ogg") || "ogg" in conteneur)
     }
 
     override fun lire(fichier: File): Lecture? {
@@ -166,7 +166,7 @@ class Ffmpeg(
             Champ.ARTISTE_ALBUM -> tags["album_artist"] ?: tags["albumartist"]
             else -> tags[champ.cle]
         }
-        return Lecture(Champ.entries.mapNotNull { c -> trouver(c)?.let { c to it } }.toMap(), contenu.pochette, contenu.image, contenu.extension)
+        return Lecture(Champ.entries.mapNotNull { c -> trouver(c)?.let { c to it } }.toMap(), contenu.pochette, contenu.image, contenu.cible, contenu.conteneur && contenu.cible == fichier.extension.lowercase())
     }
 
     override fun ecouter(fichier: File): Ecoute? {

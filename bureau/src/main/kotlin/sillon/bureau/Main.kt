@@ -218,6 +218,9 @@ private class Scanner : Commande("scanner", "Cherche les métadonnées manquante
         }
         val attente = propositions.enAttente().filter { it.fichier.startsWith(dossier) }
         echo("${bilan.lus} lus, ${bilan.inchanges} inchangés. ${attente.count { it.sure }} propositions sûres, ${attente.count { !it.sure }} douteuses : sillon propositions")
+        val faux = propositions.connus().count { it.cible != null && it.fichier.startsWith(dossier) }
+        if (faux > 0) echo("$faux fichiers ont une extension fausse ou peu lisible : sillon reparer")
+        propositions.doublons().size.let { if (it > 0) echo("$it morceaux semblent en double : sillon doublons") }
         metadonnees.avis.forEach { echo("Note : $it.") }
     }
 }
@@ -248,14 +251,14 @@ private class Appliquer : Commande("appliquer", "Écrit les propositions validé
             val propositions = espace.propositions()
             val retouches = espace.retouches(Bibliotheque(dossier), Ffmpeg(), propositions)
             var faites = 0
-            fun ecrire(p: Proposition, changements: List<Changement>) = try {
-                retouches.appliquer(p, changements); faites++
+            fun ecrire(p: Proposition, changements: List<Changement>, garderReste: Boolean = false) = try {
+                retouches.appliquer(p, changements, garderReste); faites++
                 echo("✓ ${chemin(p.fichier)}")
             } catch (e: RetoucheRefusee) { echo("✗ ${e.message}") } catch (e: IOException) { echo("✗ ${e.message}") }
 
             for (p in propositions.enAttente().sortedBy { !it.sure }) {
                 val coches = p.changements.filter(p::coche)
-                if (sures) { if (coches.isNotEmpty()) ecrire(p, coches); continue }
+                if (sures) { if (coches.isNotEmpty()) ecrire(p, coches, garderReste = true); continue }
                 echo(decrire(p))
                 val choix = if (coches.isEmpty()) "t = tout appliquer" else "c = ce qui est coché, t = tout"
                 when (terminal.prompt("$choix, i = ignorer ce morceau, q = arrêter, Entrée = plus tard", default = "", showDefault = false)?.trim()?.lowercase()) {
@@ -265,8 +268,52 @@ private class Appliquer : Commande("appliquer", "Écrit les propositions validé
                     "q", null -> break
                 }
             }
+            if (sures) propositions.enAttente().size.let { if (it > 0) echo("$it morceaux attendent encore ton avis : sillon appliquer") }
             echo("$faites morceaux modifiés." + if (faites > 0) " Pour revenir en arrière : sillon annuler" else "")
         }
+    }
+}
+
+/** Passe en revue des changements de fichiers, un par un ou tous. */
+private fun Commande.passer(tout: Boolean, travail: (retouches: Retouches, proposer: (String, () -> Unit) -> Boolean) -> Unit) {
+    val dossier = espace.bibliotheque ?: throw PrintMessage("Choisis d'abord ton dossier de musique : sillon bibliotheque <dossier>", 1, true)
+    avecVerrou(espace.donnees) {
+        var faits = 0
+        val retouches = espace.retouches(Bibliotheque(dossier), Ffmpeg(), espace.propositions())
+        travail(retouches) { question, action ->
+            val choix = if (tout) "o" else terminal.prompt("$question\n  o = oui, q = arrêter, Entrée = non", default = "", showDefault = false)?.trim()?.lowercase()
+            if (choix == "o") try { action(); faits++; if (tout) echo("✓ $question") } catch (e: RetoucheRefusee) { echo("✗ ${e.message}") } catch (e: IOException) { echo("✗ ${e.message}") }
+            choix != "q" && choix != null
+        }
+        echo("$faits fichiers changés." + if (faits > 0) " Pour revenir en arrière : sillon annuler" else "")
+    }
+}
+
+private class Reparer : Commande("reparer", "Donne leur vraie extension aux faux .mp3 et aux .webm, sans réencoder. Repérés par « sillon scanner ».") {
+    val tout by option("--tout", help = "Tous, sans question").flag()
+    val sansImage by option("--sans-image", help = "Accepter de perdre la vidéo contenue dans certains fichiers").flag()
+    override fun executer() = passer(tout) { retouches, proposer ->
+        espace.propositions().connus().filter { it.cible != null }.all { p ->
+            proposer("${chemin(p.fichier)} → .${p.cible}") { retouches.reparer(p.fichier, sansImage) }
+        }
+    }
+}
+
+private class Ranger : Commande("ranger", "Renomme et déplace les morceaux existants : Artiste/Album/01 Titre. Séparé des métadonnées.") {
+    val tout by option("--tout", help = "Tous, sans question").flag()
+    override fun executer() = passer(tout) { retouches, proposer ->
+        Bibliotheque(espace.bibliotheque!!).morceaux(espace.exclusions).all { f ->
+            val place = retouches.placeIdeale(f)
+            place == null || proposer("${chemin(f)}\n  → ${chemin(place)}") { retouches.deplacer(f, place) }
+        }
+    }
+}
+
+private class Doublons : Commande("doublons", "Montre les morceaux présents plusieurs fois, d'après le dernier scan. N'efface rien.") {
+    override fun executer() {
+        val groupes = espace.propositions().doublons()
+        if (groupes.isEmpty()) echo("Aucun doublon connu.")
+        groupes.forEach { g -> echo(g.joinToString("\n") { "${it.duree / 60}:${"%02d".format(it.duree % 60)}  ${it.taille / 1024} Ko  ${chemin(it.fichier)}" } + "\n") }
     }
 }
 
@@ -280,7 +327,7 @@ private class Annuler : Commande("annuler", "Rend un morceau exactement comme av
             val liste = retouches.annulables()
             if (id == null && !tout) {
                 if (liste.isEmpty()) echo("Aucune modification à annuler.")
-                liste.forEach { r -> echo("${JOUR.format(r.date)}  ${r.id}  ${chemin(r.fichier)} : ${r.champs.joinToString { it.nom.lowercase() }}") }
+                liste.forEach { r -> echo("${JOUR.format(r.date)}  ${r.id}  ${chemin(r.fichier)} : ${r.champs.joinToString { it.nom.lowercase() }.ifEmpty { "devenu ${chemin(r.vers)}" }}") }
             } else {
                 val choisies = if (tout) liste else liste.filter { it.id == id }.ifEmpty { arreter("Aucune modification $id.") }
                 // De la plus récente à la plus ancienne : un morceau retouché deux fois revient à son origine.
@@ -301,4 +348,4 @@ private class Interface : CliktCommand("interface") {
     }
 }
 
-fun main(args: Array<String>) = Sillon().subcommands(Connexion(), RelierAcoustId(), Playlists(), Activer(), Desactiver(), ChoisirBibliotheque(), Recolter(), AfficherHistorique(), Restaurer(), Exclure(), Scanner(), AfficherPropositions(), Appliquer(), Annuler(), AfficherEtat(), Interface()).main(args)
+fun main(args: Array<String>) = Sillon().subcommands(Connexion(), RelierAcoustId(), Playlists(), Activer(), Desactiver(), ChoisirBibliotheque(), Recolter(), AfficherHistorique(), Restaurer(), Exclure(), Scanner(), AfficherPropositions(), Appliquer(), Reparer(), Ranger(), Doublons(), Annuler(), AfficherEtat(), Interface()).main(args)

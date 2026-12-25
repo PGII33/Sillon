@@ -30,14 +30,18 @@ class Bibliotheque(val dossier: File) {
         index
     }
 
-    /** Place libre : « Artiste/Album/01 Titre.ext », ou « Artiste/Titre.ext » sans album. Numérotée si le nom est pris. */
-    fun place(f: Fiche, extension: String, reservees: Set<String>): File {
+    /** Un nom libre à côté de [f], avec cette extension. */
+    fun voisin(f: File, extension: String): File = generateSequence(1) { it + 1 }
+        .map { File(f.parentFile, f.nameWithoutExtension + (if (it == 1) "" else " ($it)") + ".$extension") }.first { !it.exists() }
+
+    /** [sauf] : fichier à ranger, qui peut déjà occuper sa place. Place libre : « Artiste/Album/01 Titre.ext », ou « Artiste/Titre.ext » sans album. Numérotée si le nom est pris. */
+    fun place(f: Fiche, extension: String, reservees: Set<String>, sauf: File? = null): File {
         val artiste = sousDossier(dossier, f.dossierArtiste)
         val base = f.album?.let { sousDossier(artiste, it) } ?: artiste
         val numero = f.piste?.takeIf { f.album != null }?.let { "%02d ".format(it) }.orEmpty()
         return generateSequence(1) { it + 1 }
             .map { File(base, nomDeFichier(numero + f.titre) + (if (it == 1) "" else " ($it)") + ".$extension") }
-            .first { !it.exists() && it.path !in reservees }
+            .first { (!it.exists() || it == sauf) && it.path !in reservees }
     }
 
     private val connus = HashMap<File, HashMap<String, File>>()
@@ -50,14 +54,14 @@ class Bibliotheque(val dossier: File) {
         return existants.getOrPut(cle(propre)) { File(parent, propre) }
     }
 
-    /** Met [source] à sa [place] d'un coup : on ne voit jamais de morceau à moitié copié. */
-    fun ranger(source: File, place: File) {
+    /** Met [source] à sa [place] d'un coup : on ne voit jamais de morceau à moitié copié. [modele] : fichier dont garder les droits. */
+    fun ranger(source: File, place: File, modele: File = place) {
         Files.createDirectories(place.parentFile.toPath())
         val temporaire = File(place.parentFile, ".sillon-${source.name}")
         try {
             Files.copy(source.toPath(), temporaire.toPath(), REPLACE_EXISTING)
-            // Un fichier remplacé garde ses droits ; le stockage partagé d'Android n'en a pas.
-            if (place.exists()) runCatching { Files.setPosixFilePermissions(temporaire.toPath(), Files.getPosixFilePermissions(place.toPath())) }
+            // Le stockage partagé d'Android n'a pas de droits.
+            if (modele.exists()) runCatching { Files.setPosixFilePermissions(temporaire.toPath(), Files.getPosixFilePermissions(modele.toPath())) }
             Files.move(temporaire.toPath(), place.toPath(), ATOMIC_MOVE)
         } finally {
             temporaire.delete()

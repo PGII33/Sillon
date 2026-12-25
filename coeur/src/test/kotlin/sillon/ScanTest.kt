@@ -91,6 +91,20 @@ class ScanTest {
         assertTrue(cherches.all { it.duree == 200 })
     }
 
+    @Test fun `les doublons sont repérés, pas les autres versions`() {
+        for ((nom, titre) in mapOf("a" to "Titre", "b" to "Titre (Official Video)", "c" to "Titre (Remix)", "d" to "Autre")) {
+            morceau("$nom.mp3"); lectures["$nom.mp3"] = Lecture(mapOf(Champ.TITRE to titre, Champ.ARTISTE to "Artiste"), false, false)
+        }
+        trouver = { null }; scanner()
+        assertEquals(listOf(setOf("a.mp3", "b.mp3")), Propositions(donnees).doublons().map { g -> g.map { it.fichier.name }.toSet() })
+    }
+
+    @Test fun `sans artiste, une correspondance douteuse suffit à repérer un doublon`() {
+        for (nom in listOf("Perfect (Lyrics).mp3", "Non Trié/Perfect.mp3", "Non Trié/Perfect (Remix).mp3")) morceau(nom)
+        trouver = { Trouvaille(Fiche("Perfect", "Ed Sheeran"), false) }; scanner()
+        assertEquals(listOf(setOf("Perfect (Lyrics).mp3", "Perfect.mp3")), Propositions(donnees).doublons().map { g -> g.map { it.fichier.name }.toSet() })
+    }
+
     @Test fun `un fichier abîmé est signalé sans arrêter les autres`() {
         morceau("a.mp3", "abîmé"); morceau("b.mp3")
         assertEquals(1, scanner().second.size)

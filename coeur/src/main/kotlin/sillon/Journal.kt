@@ -22,6 +22,10 @@ class Journal(fichier: File) {
 
     @Synchronized operator fun get(video: String): Avancement? = etats[video]
 
+    /** Un morceau acquis a été renommé : sans cela, la récolte le croirait effacé et le reprendrait. */
+    @Synchronized fun deplacer(ancien: String, nouveau: String) =
+        etats.values.filter { it.fichier == ancien }.forEach { noter(it.copy(fichier = nouveau)) }
+
     @Synchronized fun noter(a: Avancement) {
         lignes.ajouter(listOf(buildJsonObject {
             put("video", a.video); put("etat", a.etat.name)
