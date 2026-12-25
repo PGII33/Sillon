@@ -61,6 +61,17 @@ class EtabliTest {
         etabli.scanner(); assertEquals(1, s.pretes.count { it.fichier.name == "a.mp3" }, "un nouveau scan repropose ce qui a été annulé")
     }
 
+    @Test fun `tout accepter écrit aussi le douteux et les corrections, et s'annule`() {
+        val fichiers = listOf(morceau("a.mp3"), morceau("b.mp3", "mp3|\nARTISTE=Autre"), morceau("doute c.mp3"), morceau("d.mp3", "m4a|"))
+        val avant = fichiers.associateWith { it.readText() }
+        etabli.scanner(); etabli.toutAppliquer()
+        assertEquals("3 morceaux modifiés", s.bilan); assertEquals(emptyList(), s.remarques)
+        assertEquals(listOf("d.mp3"), s.propositions.map { it.fichier.name }, "à réparer d'abord")
+        assertTrue(File(musique, "b.mp3").readText().endsWith("ANNEE=2020") && "ARTISTE=Artiste" in File(musique, "b.mp3").readText())
+        etabli.annuler(s.retouches)
+        assertEquals(avant, fichiers.associateWith { it.readText() })
+    }
+
     @Test fun `une vidéo n'est perdue qu'après accord`() {
         morceau("a.mp3", "m4a|film"); morceau("b.mp3", "m4a|"); etabli.scanner()
         etabli.reparer(); assertEquals(listOf("a.mp3"), s.avecVideo.map { it.name }); assertTrue(File(musique, "b.m4a").exists())

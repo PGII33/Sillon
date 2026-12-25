@@ -36,7 +36,7 @@ Une entrée n'est retirée que si le morceau est acquis : complet, lisible, de l
 - Bibliothèque : scan, propositions sûres ou à vérifier (avant / après), réparation des extensions, doublons, rangement, annulation, dossiers ignorés.
 - Conseillés : musiques likées sur YouTube et albums entamés, absents de la bibliothèque. Chaque conseil se télécharge, s'ignore ou se remet à plus tard ; un album se complète en une fois ou piste par piste. Les décisions sont gardées et s'annulent. Les likes ne sont jamais modifiés.
 - Écouter : tous les morceaux, recherche, lecture dans l'ordre ou aléatoire, en arrière-plan. Commandes sur l'écran verrouillé et au casque sur Android.
-- Le scan ne modifie jamais un fichier. Une correction d'un champ déjà rempli n'est jamais cochée d'avance. Les doublons sont montrés, jamais effacés.
+- Le scan ne modifie jamais un fichier. Une correction d'un champ déjà rempli n'est jamais cochée d'avance. « Tout accepter » écrit quand même tout, après confirmation, et reste annulable. Les doublons sont montrés, jamais effacés.
 - Première utilisation : fichier `client_secret.json`, connexion Google, accès aux fichiers, choix des playlists. Clé AcoustID dans les Réglages.
 - Quota YouTube : environ 200 retraits par jour. Au-delà, ils attendent le lendemain.
 - Tant que l'application Google est en mode test, la connexion expire tous les 7 jours. L'interface doit le rendre visible et facile à refaire.

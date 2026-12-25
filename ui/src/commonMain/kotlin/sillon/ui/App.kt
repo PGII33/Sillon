@@ -42,6 +42,7 @@ fun App(vue: Vue, police: FontFamily = FontFamily.Default, sombre: Boolean = isS
     // et une récolte peut découvrir que la connexion a expiré.
     LaunchedEffect(devant, recolte.enCours, recolte.sorts.size) { vue.relire(); vue.relireRecoltes() }
     LaunchedEffect(devant, acces, vue.bibliotheque, recolte.enCours) { if (acces) { vue.relireBibliotheque(); vue.relireCatalogue() } }
+    if (vue.confirmerTout) ToutAccepter(vue)
     recolte.question?.let { Demande(it, vue.atelier::repondre) }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -71,6 +72,7 @@ private fun Ecrans(vue: Vue, bulle: SnackbarHostState, large: Boolean) {
                 },
                 navigationIcon = { if (ecran != null) BoutonIcone(Icones.Retour, "Retour", action = vue::retour) },
                 actions = {
+                    if (ecran == Ecran.Examen) BoutonToutAccepter(vue)
                     if (ecran == null) {
                         if (vue.onglet == Onglet.Recolte && vue.connecte) {
                             BoutonIcone(Icones.Playlists, "Playlists à vider", action = vue::ouvrirPlaylists)

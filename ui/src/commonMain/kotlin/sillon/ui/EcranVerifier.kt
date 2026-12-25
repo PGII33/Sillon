@@ -62,7 +62,7 @@ internal fun EcranVerifier(vue: Vue, m: PaddingValues) {
         }
         items(s.remarques, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { Discret(it, Modifier.padding(vertical = 4.dp)) }
         if (douteuses.isNotEmpty()) {
-            bande("douteuses") { Titre("À regarder (${douteuses.size})") { TextButton({ vue.examiner(douteuses.first()) }) { Text("Commencer") } } }
+            bande("douteuses") { Titre("À regarder (${douteuses.size})") { BoutonToutAccepter(vue); TextButton({ vue.examiner(douteuses.first()) }) { Text("Commencer") } } }
             items(douteuses, { it.fichier.path }) { LigneProposition(vue, it) }
         }
         if (sures.isNotEmpty()) {
@@ -70,6 +70,33 @@ internal fun EcranVerifier(vue: Vue, m: PaddingValues) {
             items(sures, { it.fichier.path }) { LigneProposition(vue, it) }
         }
     }
+}
+
+@Composable
+internal fun BoutonToutAccepter(vue: Vue) {
+    val s by vue.etabli.suivi.collectAsState()
+    if (vue.aVerifier(s).any { it.applicable }) TextButton({ vue.confirmerTout = true }, enabled = s.travail == null) { Text("Tout accepter") }
+}
+
+/** Oui à tout, pour tous les morceaux en attente. */
+@Composable
+internal fun ToutAccepter(vue: Vue) {
+    val s by vue.etabli.suivi.collectAsState()
+    val liste = vue.aVerifier(s).filter { it.applicable }
+    val corriges = liste.count { p -> p.changements.any { it.correction } }
+    AlertDialog(
+        onDismissRequest = { vue.confirmerTout = false },
+        title = { Text("Tout accepter ?") },
+        text = {
+            Text(
+                "Toutes les informations proposées seront écrites dans ${morceaux(liste.size)}, même les douteuses." +
+                    (if (corriges > 0) " ${if (corriges == 1) "1 morceau verra" else "$corriges morceaux verront"} des informations déjà présentes remplacées." else "") +
+                    " Annulable pendant 90 jours dans Bibliothèque, Modifications faites.",
+            )
+        },
+        confirmButton = { TextButton(vue::toutAccepter, enabled = liste.isNotEmpty()) { Text("Tout accepter") } },
+        dismissButton = { TextButton({ vue.confirmerTout = false }) { Text("Annuler") } },
+    )
 }
 
 /** [suite] une fois que Sillon peut lire la bibliothèque, sinon ce qui le débloque. */

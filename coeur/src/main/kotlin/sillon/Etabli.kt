@@ -41,6 +41,8 @@ data class SuiviBibliotheque(
 
 /** S'applique sans rien demander. */
 val Proposition.prete: Boolean get() = cible == null && changements.any(::coche)
+/** Peut recevoir ses métadonnées : un fichier à la fausse extension doit d'abord être réparé. */
+val Proposition.applicable: Boolean get() = cible == null && changements.isNotEmpty()
 
 /**
  * Travaille sur les morceaux existants pour une interface graphique, une tâche à la fois, et la rend visible par [suivi].
@@ -74,6 +76,12 @@ class Etabli(
         val sures = propositions.enAttente().filter { it.prete }
         val r = retouches(dossier, propositions)
         passer(sures, { it.fichier }) { r.appliquer(it, garderReste = true).vers }.let { "${morceaux(it)} ${pluriel(it, "complété")}" }
+    }
+
+    /** L'utilisateur accepte tout d'un coup, correspondances douteuses et corrections comprises. */
+    fun toutAppliquer() = travailler("Écriture des métadonnées", preparer = true) { dossier, propositions ->
+        val r = retouches(dossier, propositions)
+        passer(propositions.enAttente().filter { it.applicable }, { it.fichier }) { r.appliquer(it, it.changements).vers }.let { "${morceaux(it)} ${pluriel(it, "modifié")}" }
     }
 
     /** L'avis de l'utilisateur sur un morceau : [changements] vide pour tout écarter. */

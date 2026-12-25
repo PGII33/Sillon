@@ -43,7 +43,7 @@ sillon scanner                 # ne modifie aucun fichier
 sillon propositions            # avant / après
 sillon reparer                 # faux .mp3 et .webm : vraie extension
 sillon doublons                # montrés, jamais effacés
-sillon appliquer --sures       # ou sans option : un par un
+sillon appliquer --sures       # ou --tout, ou sans option : un par un
 sillon ranger                  # Artiste/Album/01 Titre, une fois les étiquettes validées
 sillon conseils                # likes et albums à compléter, numérotés
 sillon conseils --telecharger <n°>   # aussi --ignorer, --plus-tard, --reproposer

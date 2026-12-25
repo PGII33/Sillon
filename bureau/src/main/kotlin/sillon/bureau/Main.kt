@@ -246,6 +246,7 @@ private fun decrire(p: Proposition): String {
 
 private class Appliquer : Commande("appliquer", "Écrit les propositions validées, une par une ou toutes les sûres. Annulable pendant 90 jours.") {
     val sures by option("--sures", help = "Appliquer sans question ce qui est coché dans les propositions sûres").flag()
+    val tout by option("--tout", help = "Tout appliquer sans question, même le douteux et les corrections").flag()
     override fun executer() {
         val dossier = espace.bibliotheque ?: arreter("Choisis d'abord ton dossier de musique : sillon bibliotheque <dossier>")
         avecVerrou(espace.donnees) {
@@ -258,6 +259,7 @@ private class Appliquer : Commande("appliquer", "Écrit les propositions validé
             } catch (e: RetoucheRefusee) { echo("✗ ${e.message}") } catch (e: IOException) { echo("✗ ${e.message}") }
 
             for (p in propositions.enAttente().sortedBy { !it.sure }) {
+                if (tout) { if (p.applicable) ecrire(p, p.changements); continue }
                 val coches = p.changements.filter(p::coche)
                 if (sures) { if (coches.isNotEmpty()) ecrire(p, coches, garderReste = true); continue }
                 echo(decrire(p))
@@ -269,7 +271,8 @@ private class Appliquer : Commande("appliquer", "Écrit les propositions validé
                     "q", null -> break
                 }
             }
-            if (sures) propositions.enAttente().size.let { if (it > 0) echo("$it morceaux attendent encore ton avis : sillon appliquer") }
+            if (tout) propositions.enAttente().size.let { if (it > 0) echo("$it morceaux restent en attente. Fausses extensions : sillon reparer") }
+            else if (sures) propositions.enAttente().size.let { if (it > 0) echo("$it morceaux attendent encore ton avis : sillon appliquer") }
             echo("$faites morceaux modifiés." + if (faites > 0) " Pour revenir en arrière : sillon annuler" else "")
         }
     }
