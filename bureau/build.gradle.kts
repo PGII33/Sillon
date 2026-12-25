@@ -14,6 +14,13 @@ dependencies {
     implementation(project(":ui"))
     implementation(compose.desktop.currentOs)
     implementation(libs.clikt)
+    testImplementation(kotlin("test"))
+}
+
+// `./gradlew :bureau:test -Pcaptures` : une image de chaque écran dans bureau/build/captures.
+tasks.test {
+    useJUnitPlatform()
+    if (providers.gradleProperty("captures").isPresent) systemProperty("captures", layout.buildDirectory.dir("captures").get().asFile.path)
 }
 
 application {

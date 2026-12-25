@@ -82,15 +82,18 @@ class Recolte(
         suivi: (titre: String, Resultat) -> Unit,
     ): Bilan = avecVerrou(donnees) {
         attente.mkdirs()
-        val historique = historique(donnees)
-        val retraits = Retraits(youtube, historique)
-        val resultats = retraits.use { recolter(sources, demander, annoncer, suivi, historique, retraits) }
-        Bilan(resultats, retraits.bilan())
+        val passage = Passages(donnees).commencer()
+        try {
+            val historique = historique(donnees)
+            val retraits = Retraits(youtube, historique)
+            val resultats = retraits.use { recolter(sources, demander, annoncer, suivi, historique, retraits, passage) }
+            Bilan(resultats, retraits.bilan()).also { passage.finir(it.retraits) }
+        } catch (e: InterruptedException) { throw e } catch (e: Exception) { passage.echouer(expliquer(e)); throw e }
     }
 
     private fun recolter(
         sources: List<PlaylistSource>, demander: (Question) -> Boolean, annoncer: (Int) -> Unit, suivi: (String, Resultat) -> Unit,
-        historique: Historique, retraits: Retraits,
+        historique: Historique, retraits: Retraits, passage: Passages.EnCours,
     ): Map<String, Resultat> {
         val journal = Journal(File(donnees, "journal.jsonl"))
         val resultats = ConcurrentHashMap<String, Resultat>()
@@ -124,6 +127,7 @@ class Recolte(
                 else -> {}
             }
             resultats[video] = r
+            passage.noter(video, titres.getValue(video), r)
             suivi(titres.getValue(video), r)
             when (r) {
                 is Resultat.Acquis -> retirer(video, r.fichier)

@@ -91,10 +91,8 @@ class Atelier(
             etat.update { it.copy(bilan = bilan) }
         } catch (_: InterruptedException) {
             arretee = true
-        } catch (e: IOException) {
-            etat.update { it.copy(erreur = "Réseau ou fichier inaccessible : ${e.message ?: e.javaClass.simpleName}") }
         } catch (e: Exception) {
-            etat.update { it.copy(erreur = e.message ?: e.javaClass.simpleName) }
+            etat.update { it.copy(erreur = expliquer(e)) }
         } finally {
             fil.set(null)
             Thread.interrupted()

@@ -126,6 +126,13 @@ class Etabli(
             .let { "$it ${pluriel(it, "modification")} ${pluriel(it, "annulée")}" }
     }
 
+    /** Pochette d'un morceau, à demander hors du fil de l'interface. */
+    fun pochette(fichier: File): ByteArray? {
+        if (!fichier.exists()) return null
+        outils.preparerAudio()
+        return outils.audio.pochette(fichier)
+    }
+
     /** Ce qui est fait le reste. Une écriture en cours va toujours à son terme. */
     fun arreter() {
         val actuel = fil.get() ?: return
@@ -172,10 +179,8 @@ class Etabli(
                 etat.update { it.copy(bilan = bilan) }
             }
         } catch (_: InterruptedException) {
-        } catch (e: IOException) {
-            etat.update { it.copy(erreur = "Réseau ou fichier inaccessible : ${e.message ?: e.javaClass.simpleName}") }
         } catch (e: Exception) {
-            etat.update { it.copy(erreur = e.message ?: e.javaClass.simpleName) }
+            etat.update { it.copy(erreur = expliquer(e)) }
         } finally {
             interruptible = false
             Thread.interrupted()

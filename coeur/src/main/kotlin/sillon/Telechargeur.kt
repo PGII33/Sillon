@@ -124,6 +124,8 @@ interface OutilsAudio {
     fun modifier(source: File, destination: File, tags: Map<Champ, String>, pochette: ByteArray?)
     /** Empreinte exacte du son encodé, sans les étiquettes. Null si le fichier est illisible. */
     fun sceau(fichier: File): String?
+    /** Image de la pochette, telle quelle. Null s'il n'y en a pas. */
+    fun pochette(fichier: File): ByteArray? = null
 }
 
 class Ffmpeg(
@@ -206,9 +208,11 @@ class Ffmpeg(
         ecrire(source, destination, gardes + tags.mapKeys { it.key.cle }, pochette ?: if (contenu.pochette) extrairePochette(source) else null)
     }
 
+    override fun pochette(fichier: File): ByteArray? = try { extrairePochette(fichier) } catch (_: IOException) { null }
+
     private fun extrairePochette(source: File): ByteArray {
         var image = ByteArray(0)
-        val processus = programme.lancer(listOf("-nostdin", "-v", "quiet", "-i", source.path, "-map", "0:v:0", "-c", "copy", "-f", "image2pipe", "pipe:1"), erreursMelees = false)
+        val processus = programme.lancer(listOf("-nostdin", "-v", "quiet", "-i", source.path, "-map", "0:v:0", "-frames:v", "1", "-c", "copy", "-f", "image2pipe", "pipe:1"), erreursMelees = false)
         if (suivreOctets(processus) { image = it.readBytes() } != 0) throw IOException("la pochette de ${source.name} est illisible")
         // Certains logiciels laissent des octets parasites avant l'image.
         val debut = (0..minOf(16, image.size - 4)).firstOrNull { i -> SIGNATURES.any { s -> s.indices.all { image[i + it] == s[it] } } }

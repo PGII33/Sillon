@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.flow.MutableStateFlow
 import sillon.*
@@ -65,7 +66,13 @@ class SillonApp : Application(), Plateforme {
         return RecolteService.garderEveille(this, message, action)
     }
 
-    override fun decoder(image: ByteArray) = BitmapFactory.decodeByteArray(image, 0, image.size).asImageBitmap()
+    override fun decoder(image: ByteArray, cote: Int): ImageBitmap {
+        val mesure = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(image, 0, image.size, mesure)
+        // Android ne réduit que par puissances de deux.
+        val reduction = Integer.highestOneBit((minOf(mesure.outWidth, mesure.outHeight) / cote).coerceAtLeast(1))
+        return BitmapFactory.decodeByteArray(image, 0, image.size, BitmapFactory.Options().apply { inSampleSize = reduction }).asImageBitmap()
+    }
 
     override fun ouvrir(url: String) = startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 

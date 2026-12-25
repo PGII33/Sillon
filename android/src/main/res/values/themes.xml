@@ -1,3 +1,10 @@
 <resources>
-    <style name="Theme.Sillon" parent="android:Theme.Material.NoActionBar" />
+    <color name="icone">#4F5BD5</color>
+    <color name="fond">#FFFFFF</color>
+    <!-- Le temps que l'interface s'affiche. -->
+    <style name="Theme.Sillon" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowBackground">@color/fond</item>
+    </style>
 </resources>

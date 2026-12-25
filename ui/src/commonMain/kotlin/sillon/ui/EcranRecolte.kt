@@ -1,142 +1,185 @@
 package sillon.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import sillon.*
+import java.time.LocalDate
 
-internal fun marges(m: PaddingValues) =
-    PaddingValues(start = 16.dp, end = 16.dp, top = m.calculateTopPadding() + 16.dp, bottom = m.calculateBottomPadding() + 16.dp)
+private class Arrivee(val jour: LocalDate, val morceau: Resultat.Acquis)
+private const val EN_TETE = 10
 
 @Composable
-internal fun EcranRecolte(vue: Vue, m: PaddingValues, cadre: Modifier) {
+internal fun EcranRecolte(vue: Vue, m: PaddingValues) {
     val suivi by vue.atelier.suivi.collectAsState()
+    val biblio by vue.etabli.suivi.collectAsState()
     val acces by vue.plateforme.accesFichiers.collectAsState()
-    // La récolte peut découvrir que la connexion a expiré.
-    LaunchedEffect(suivi.enCours) { vue.relire() }
+    val recoltes = vue.recoltes ?: return
     val pret = vue.connecte && acces && vue.bibliotheque != null && vue.sources.isNotEmpty()
+    if (!pret && !suivi.enCours && recoltes.none { it.sorts.isNotEmpty() }) return Grille(m, colonnes = false) { item { Preparatifs(vue, acces) } }
 
-    suivi.question?.let { Demande(it, vue.atelier::repondre) }
+    val derniere = recoltes.firstOrNull()
+    val arrivees = remember(recoltes) {
+        recoltes.flatMap { p -> p.sorts.mapNotNull { s -> (s.resultat as? Resultat.Acquis)?.let { Arrivee(p.debut.jour(), it) } } }
+            .distinctBy { it.morceau.fichier }.take(300)
+    }
+    // Complété depuis par une validation : le signaler encore serait faux.
+    val completes = remember(biblio.retouches) { biblio.retouches.filter { it.champs.isNotEmpty() }.map { it.vers }.toSet() }
+    fun aCompleter(a: Arrivee) = a.morceau.aCompleter && a.morceau.fichier !in completes
+    val echecs = derniere?.sorts.orEmpty().filter { it.resultat is Resultat.Echec }
+    val enAttente = derniere?.sorts.orEmpty().filter { it.resultat == Resultat.Ecarte }
 
-    LazyColumn(cadre, contentPadding = marges(m)) {
-        suivi.erreur?.let { erreur ->
-            item {
-                Card(Modifier.fillMaxWidth().padding(bottom = 16.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.errorContainer)) {
-                    Text("$erreur.", Modifier.padding(16.dp))
+    Grille(m) {
+        bande("bilan") {
+            when {
+                suivi.enCours -> EnCours(vue, suivi)
+                !pret -> Bloque(vue, acces)
+                else -> Bilan(vue, derniere, arrivees.count { it.jour == derniere?.debut?.jour() }, echecs.size, vue.aVerifier(biblio).size, suivi)
+            }
+        }
+        if (suivi.avis.isNotEmpty()) bande("avis") { Column(Modifier.padding(top = 12.dp)) { suivi.avis.forEach { Discret("$it.") } } }
+
+        if (arrivees.isNotEmpty()) {
+            bande("nouveaux") { Titre("Nouveaux") }
+            bande("pochettes") {
+                LazyRow(Modifier.deborder(marge), contentPadding = PaddingValues(horizontal = marge), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(arrivees.take(EN_TETE), { it.morceau.fichier.path }) { a -> Vignette(vue, a, aCompleter(a)) }
                 }
             }
         }
-        item { if (pret || suivi.enCours) Commandes(vue, suivi) else Preparatifs(vue, acces) }
-        items(suivi.avis) { Text("$it.", Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
-        items(suivi.sorts.filter { it.resultat !is Resultat.DejaAcquis }) { Ligne(it, vue) }
+        if (enAttente.isNotEmpty()) {
+            bande("attente") { Titre("Attendent ton avis") }
+            items(enAttente, { "a" + it.titre }) { Ligne(it.titre, "Lance une récolte pour répondre", debut = { IconeLigne(Icones.Question, MaterialTheme.colorScheme.tertiary) }) }
+        }
+        if (echecs.isNotEmpty()) {
+            bande("echecs") {
+                Titre("En échec") {
+                    if (pret && !suivi.enCours) TextButton({ vue.plateforme.recolter(true) }) { Text("Tout réessayer") }
+                }
+            }
+            items(echecs.size, { "e$it" }) { i ->
+                Ligne(echecs[i].titre, (echecs[i].resultat as Resultat.Echec).raison, lignesDetail = 2, debut = { IconeLigne(Icones.Alerte, MaterialTheme.colorScheme.error) })
+            }
+        }
+        val premier = arrivees.firstOrNull()?.jour
+        arrivees.drop(EN_TETE).groupBy { it.jour }.forEach { (jour, liste) ->
+            bande(jour.toString()) { Titre(if (jour == premier) "Aussi arrivés" else jour.enMots()) }
+            items(liste, { it.morceau.fichier.path }) { a ->
+                val nom = vue.nom(a.morceau.fichier)
+                Ligne(nom.titre, nom.dossier, debut = { Pochette(vue, a.morceau.fichier, 48.dp) }, fin = { if (aCompleter(a)) Etiquette("À compléter") })
+            }
+        }
     }
+}
+
+@Composable
+private fun Vignette(vue: Vue, a: Arrivee, aCompleter: Boolean) {
+    val taille = if (LocalLarge.current) 160.dp else 136.dp
+    val nom = vue.nom(a.morceau.fichier)
+    Column(Modifier.width(taille)) {
+        Box {
+            Pochette(vue, a.morceau.fichier, taille)
+            if (aCompleter) Etiquette("À compléter", Modifier.align(Alignment.BottomStart).padding(8.dp))
+        }
+        Text(nom.titre, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Discret(nom.dossier ?: "", lignes = 1)
+    }
+}
+
+// ---- Bloc de tête
+
+@Composable
+private fun Bilan(vue: Vue, derniere: Passage?, arrives: Int, echecs: Int, aVerifier: Int, suivi: Suivi) = Bloc {
+    val erreur = suivi.erreur ?: derniere?.erreur
+    Text(
+        when {
+            derniere == null -> "Prêt à récolter"
+            arrives > 0 -> if (arrives == 1) "1 morceau arrivé" else "$arrives morceaux arrivés"
+            erreur != null -> "La récolte a échoué"
+            else -> "Rien de nouveau"
+        },
+        style = MaterialTheme.typography.headlineSmall,
+    )
+    Text(
+        if (derniere == null) vue.sources.joinToString { it.titre }
+        else derniere.debut.enMots() + if (echecs > 0) ", $echecs en échec" else "",
+        Modifier.padding(top = 2.dp),
+    )
+    erreur?.let { Text("$it.", Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+    derniere?.retraits?.takeIf { it.manques > 0 }?.let {
+        Discret("${compter(it.manques, "retrait remis", "retraits remis")} à la prochaine récolte : ${it.raison}.", Modifier.padding(top = 8.dp))
+    }
+    FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button({ vue.plateforme.recolter(false) }) { Text("Récolter") }
+        if (aVerifier > 0) BoutonSecondaire({ vue.aller(Onglet.Verifier) }) { Text("Vérifier ($aVerifier)") }
+    }
+}
+
+@Composable
+private fun EnCours(vue: Vue, s: Suivi) = Bloc {
+    val total = s.total?.takeIf { it > 0 && s.etape == null }
+    Text(s.etape ?: "${s.sorts.size} sur ${s.total}", style = MaterialTheme.typography.headlineSmall)
+    Text("Récolte en cours", Modifier.padding(top = 2.dp, bottom = 16.dp))
+    if (total == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+    else LinearProgressIndicator({ s.sorts.size.toFloat() / total }, Modifier.fillMaxWidth())
+    BoutonSecondaire(vue.atelier::arreter, Modifier.padding(top = 12.dp)) { Text("Arrêter") }
+}
+
+/** Sillon a déjà servi, mais il manque quelque chose pour continuer. */
+@Composable
+private fun Bloque(vue: Vue, acces: Boolean) = Bloc(fond = MaterialTheme.colorScheme.errorContainer, encre = MaterialTheme.colorScheme.onErrorContainer) {
+    val (titre, detail, bouton) = when {
+        !vue.client -> Triple("Identifiants Google absents", "Importe le fichier JSON téléchargé sur Google Cloud.", "Choisir le fichier" to vue::importerClient)
+        !vue.connecte -> Triple("Google est déconnecté", "Reconnecte-toi pour reprendre les récoltes.", "Reconnecter" to vue::connecter)
+        !acces -> Triple("Sillon n'a plus accès à tes fichiers", "Il en a besoin pour ranger les morceaux.", "Autoriser" to vue.plateforme::demanderAcces)
+        vue.bibliotheque == null -> Triple("Aucun dossier de musique", "Choisis où ranger les morceaux.", "Choisir" to vue::choisirDossier)
+        else -> Triple("Aucune playlist à vider", "Active celles que Sillon doit récolter.", "Choisir" to vue::ouvrirPlaylists)
+    }
+    Text(titre, style = MaterialTheme.typography.headlineSmall)
+    Text(detail, Modifier.padding(top = 2.dp, bottom = 12.dp))
+    Button({ bouton.second() }, enabled = vue.occupation == null) { Text(bouton.first) }
 }
 
 /** Ce qu'il reste à faire avant la première récolte, dans l'ordre. */
 @Composable
 private fun Preparatifs(vue: Vue, acces: Boolean) {
+    class Etape(val faite: Boolean, val fait: String, val titre: String, val aide: String, val bouton: String, val action: () -> Unit)
     val etapes = listOf(
-        Triple(
-            vue.connecte,
-            if (vue.client) "Connecte ton compte Google" else "Importe tes identifiants Google",
-            if (vue.client) "Pour lire tes playlists et en retirer les morceaux acquis." to ("Se connecter" to vue::connecter)
-            else "Le fichier JSON téléchargé sur Google Cloud, client « Application de bureau »." to ("Choisir le fichier" to vue::importerClient),
-        ),
-        Triple(
-            acces && vue.bibliotheque != null, if (acces) "Choisis ton dossier de musique" else "Autorise l'accès à tes fichiers",
-            if (acces) "Les morceaux y seront rangés par artiste et album." to ("Choisir" to vue::choisirDossier)
-            else "Pour ranger les morceaux dans le dossier de ton choix." to ("Autoriser" to vue.plateforme::demanderAcces),
-        ),
-        Triple(
-            vue.sources.isNotEmpty(), "Choisis les playlists à vider",
-            "Seules celles que tu actives seront touchées." to ("Choisir" to vue::ouvrirPlaylists),
-        ),
+        if (vue.client) Etape(vue.connecte, "Compte Google connecté", "Connecte ton compte Google", "Pour lire tes playlists et en retirer les morceaux acquis.", "Se connecter") { vue.connecter() }
+        else Etape(false, "", "Importe tes identifiants Google", "Le fichier JSON téléchargé sur Google Cloud, client « Application de bureau ».", "Choisir le fichier") { vue.importerClient() },
+        if (acces) Etape(vue.bibliotheque != null, "Dossier de musique : ${vue.bibliotheque}", "Choisis ton dossier de musique", "Les morceaux y seront rangés par artiste et album.", "Choisir") { vue.choisirDossier() }
+        else Etape(false, "", "Autorise l'accès à tes fichiers", "Pour ranger les morceaux dans le dossier de ton choix.", "Autoriser") { vue.plateforme.demanderAcces() },
+        Etape(vue.sources.isNotEmpty(), "Playlists choisies", "Choisis les playlists à vider", "Seules celles que tu actives seront touchées.", "Choisir") { vue.ouvrirPlaylists() },
     )
-    val prochaine = etapes.indexOfFirst { !it.first }
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        Text("Avant la première récolte", style = MaterialTheme.typography.headlineSmall)
-        etapes.forEachIndexed { i, (faite, titre, suite) ->
-            Column {
-                val couleur = if (i == prochaine) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant
-                Text("${i + 1}. " + if (faite) FAITES[i] else titre, color = couleur, style = MaterialTheme.typography.titleMedium)
-                if (i == prochaine) {
-                    val (aide, bouton) = suite
-                    Text(aide, Modifier.padding(top = 4.dp, bottom = 8.dp))
-                    Button(bouton.second, enabled = vue.occupation == null) { Text(bouton.first) }
-                }
+    val prochaine = etapes.indexOfFirst { !it.faite }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Avant la première récolte", Modifier.padding(top = 8.dp, bottom = 8.dp), style = MaterialTheme.typography.titleLarge)
+        etapes.forEachIndexed { i, e ->
+            if (i == prochaine) Bloc {
+                Text(e.titre, style = MaterialTheme.typography.titleLarge)
+                Text(e.aide, Modifier.padding(top = 4.dp, bottom = 12.dp))
+                Button(e.action, enabled = vue.occupation == null) { Text(e.bouton) }
+            } else Row(Modifier.padding(horizontal = 16.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                val couleur = if (e.faite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                Icon(if (e.faite) Icones.Fait else Icones.Etape, if (e.faite) "Fait" else "À faire", tint = couleur)
+                Text(if (e.faite) e.fait else e.titre, Modifier.padding(start = 12.dp), color = if (e.faite) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (vue.bibliotheque != null && acces && prochaine != 1) Text("Dossier : ${vue.bibliotheque}", style = MaterialTheme.typography.bodyMedium)
     }
 }
 
-private val FAITES = listOf("Compte Google connecté", "Dossier de musique choisi", "Playlists choisies")
-
+/** La récolte attend la réponse : c'est le seul cas où Sillon interrompt. */
 @Composable
-private fun Commandes(vue: Vue, s: Suivi) {
-    Column(Modifier.padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (s.enCours) {
-            val total = s.total
-            Text(s.etape ?: "${s.sorts.size} sur $total", style = MaterialTheme.typography.headlineSmall)
-            if (total == null || total == 0 || s.etape != null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else LinearProgressIndicator({ s.sorts.size.toFloat() / total }, Modifier.fillMaxWidth())
-            OutlinedButton(vue.atelier::arreter) { Text("Arrêter") }
-        } else {
-            Text(s.bilan?.let(::resume) ?: vue.sources.joinToString { it.titre }, style = MaterialTheme.typography.headlineSmall)
-            s.bilan?.retraits?.let {
-                if (it.faits > 0) Text(if (it.faits == 1) "1 vidéo retirée de sa playlist." else "${it.faits} vidéos retirées de leur playlist.")
-                if (it.manques > 0) Text("${it.manques} retraits remis à la prochaine récolte : ${it.raison}.")
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ vue.plateforme.recolter(false) }) { Text("Récolter") }
-                if (s.bilan?.resultats?.values?.any { it is Resultat.Echec && it.definitif } == true)
-                    OutlinedButton({ vue.plateforme.recolter(true) }) { Text("Tout réessayer") }
-            }
-        }
-        Row {
-            TextButton(vue::ouvrirPlaylists, enabled = !s.enCours) { Text("Playlists") }
-            TextButton(vue::ouvrirHistorique) { Text("Historique") }
-        }
-    }
-}
-
-private fun resume(b: Bilan): String {
-    val r = b.resultats.values
-    val parts = listOf(
-        r.count { it is Resultat.Acquis } to "acquis", r.count { it is Resultat.DejaAcquis } to "déjà là",
-        r.count { it == Resultat.Ecarte } to "de côté", r.count { it is Resultat.Echec } to "en échec",
-    ).filter { it.first > 0 }
-    return if (parts.isEmpty()) "Rien à récolter" else parts.joinToString { "${it.first} ${it.second}" }
-}
-
-@Composable
-private fun Ligne(sort: Sort, vue: Vue) {
-    val couleurs = MaterialTheme.colorScheme
-    val (texte, couleur) = when (val r = sort.resultat) {
-        is Resultat.Acquis -> (vue.bibliotheque?.let { r.fichier.relativeToOrSelf(it) } ?: r.fichier).path.let {
-            if (r.aCompleter) "À compléter : $it" to couleurs.tertiary else it to couleurs.onSurfaceVariant
-        }
-        is Resultat.DejaAcquis -> "Déjà là" to couleurs.onSurfaceVariant
-        Resultat.Ecarte -> "Laissé de côté pour cette fois" to couleurs.onSurfaceVariant
-        is Resultat.Echec -> r.raison to couleurs.error
-    }
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Text(sort.titre, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(texte, color = couleur, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
-private fun Demande(q: Question, repondre: (Boolean, Boolean) -> Unit) {
+internal fun Demande(q: Question, repondre: (Boolean, Boolean) -> Unit) {
     var pourToutes by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = {},

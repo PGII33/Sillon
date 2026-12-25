@@ -1,39 +1,35 @@
 package sillon.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import sillon.*
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 /** Ligne qui bascule d'un appui n'importe où. */
 @Composable
 private fun Interrupteur(titre: String, detail: String?, actif: Boolean, permis: Boolean = true, changer: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().toggleable(actif, permis, Role.Switch, onValueChange = changer).padding(vertical = 12.dp),
+        Modifier.fillMaxWidth().toggleable(actif, permis, Role.Switch, onValueChange = changer).heightIn(min = 64.dp).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 16.dp)) {
-            Text(titre, style = MaterialTheme.typography.bodyLarge)
-            detail?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
+            Text(titre, style = MaterialTheme.typography.titleMedium)
+            detail?.let { Discret(it) }
         }
         Switch(actif, null, enabled = permis)
     }
 }
 
-private fun videos(n: Int) = if (n < 2) "$n vidéo" else "$n vidéos"
+private fun videos(n: Int) = compter(n, "vidéo")
 
 @Composable
-internal fun EcranPlaylists(vue: Vue, m: PaddingValues, cadre: Modifier) {
+internal fun EcranPlaylists(vue: Vue, m: PaddingValues) {
     var aConfirmer by remember { mutableStateOf<Playlist?>(null) }
     aConfirmer?.let { p ->
         AlertDialog(
@@ -45,9 +41,10 @@ internal fun EcranPlaylists(vue: Vue, m: PaddingValues, cadre: Modifier) {
         )
     }
     val actives = vue.sources.map { it.id }.toSet()
-    LazyColumn(cadre, contentPadding = marges(m)) {
+    Grille(m, colonnes = false) {
         val liste = vue.playlists
-        if (liste != null && liste.isEmpty()) item { Text("Ce compte n'a aucune playlist.") }
+        if (liste != null && liste.isEmpty()) item { Vide(Icones.Playlists, "Aucune playlist", "Crée-en une sur YouTube, puis reviens ici.") }
+        else item { Discret("Seules les playlists activées seront vidées.", Modifier.padding(bottom = 8.dp)) }
         items(liste.orEmpty(), { it.id }) { p ->
             Interrupteur(p.titre, videos(p.taille), p.id in actives) { if (it) aConfirmer = p else vue.activer(p, false) }
         }
@@ -55,29 +52,24 @@ internal fun EcranPlaylists(vue: Vue, m: PaddingValues, cadre: Modifier) {
 }
 
 @Composable
-internal fun EcranHistorique(vue: Vue, m: PaddingValues, cadre: Modifier) {
-    val format = remember { DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(ZoneId.systemDefault()) }
-    LazyColumn(cadre, contentPadding = marges(m)) {
-        val liste = vue.retraits
-        if (liste != null && liste.isEmpty()) item { Text("Rien n'a encore été retiré.") }
-        items(liste.orEmpty(), { it.entree }) { r ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(r.titre, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        "${format.format(r.date)}, « ${r.playlist.titre} »",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                if (r.etat == EtatRetrait.REMIS) Text("Remis", Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else TextButton({ vue.remettre(r) }, enabled = vue.occupation == null) { Text("Remettre") }
+internal fun EcranHistorique(vue: Vue, m: PaddingValues) {
+    Grille(m, colonnes = false) {
+        val liste = vue.retraits ?: return@Grille
+        if (liste.isEmpty()) item { Vide(Icones.Historique, "Rien n'a encore été retiré", "Chaque vidéo retirée d'une playlist se retrouve ici, avec de quoi l'y remettre.") }
+        liste.groupBy { it.date.jour() }.forEach { (jour, retraits) ->
+            item { Titre(jour.enMots()) }
+            items(retraits, { it.entree }) { r ->
+                Ligne(r.titre, r.playlist.titre, fin = {
+                    if (r.etat == EtatRetrait.REMIS) Discret("Remis", Modifier.padding(horizontal = 12.dp))
+                    else TextButton({ vue.remettre(r) }, enabled = vue.occupation == null) { Text("Remettre") }
+                })
             }
         }
     }
 }
 
 @Composable
-internal fun EcranReglages(vue: Vue, m: PaddingValues, cadre: Modifier) {
+internal fun EcranReglages(vue: Vue, m: PaddingValues) {
     var saisie by remember { mutableStateOf<String?>(null) }
     saisie?.let { cle ->
         AlertDialog(
@@ -90,24 +82,24 @@ internal fun EcranReglages(vue: Vue, m: PaddingValues, cadre: Modifier) {
     }
     val libre = vue.occupation == null
     val r = vue.reglages
-    LazyColumn(cadre, contentPadding = marges(m)) {
-        item {
-            Titre("Récolte")
-            Reglage("Dossier de musique", vue.bibliotheque?.path ?: "Aucun", "Changer", libre, vue::choisirDossier)
-            Interrupteur("Convertir en MP3", "Sinon, le son reste dans son format d'origine, sans perte.", r.mp3) { vue.regler(r.copy(mp3 = it)) }
-            Interrupteur("Paroles à part", "Ajoute un fichier .lrc à côté du morceau, en plus des paroles dans le morceau.", r.lrc) { vue.regler(r.copy(lrc = it)) }
-            if (vue.plateforme.programmerQuotidienne != null) Interrupteur(
-                "Récolter chaque jour", "Quand l'appareil est en Wi-Fi et en charge. Les vidéos qui demandent ton avis attendront.", r.quotidienne,
-            ) { vue.regler(r.copy(quotidienne = it)) }
+    Grille(m, colonnes = false) {
+        item { Titre("Récolte") }
+        item { Reglage("Dossier de musique", vue.bibliotheque?.path ?: "Aucun", "Changer", libre, vue::choisirDossier) }
+        item { Interrupteur("Convertir en MP3", "Sinon, le son reste dans son format d'origine, sans perte.", r.mp3) { vue.regler(r.copy(mp3 = it)) } }
+        item { Interrupteur("Paroles à part", "Ajoute un fichier .lrc à côté du morceau, en plus des paroles dans le morceau.", r.lrc) { vue.regler(r.copy(lrc = it)) } }
+        if (vue.plateforme.programmerQuotidienne != null) item {
+            Interrupteur("Récolter chaque jour", "Quand l'appareil est en Wi-Fi et en charge. Les vidéos qui demandent ton avis attendront.", r.quotidienne) { vue.regler(r.copy(quotidienne = it)) }
         }
+        item { Titre("Comptes") }
         item {
-            Titre("Comptes")
             Reglage(
                 "Google", if (vue.connecte) "Connecté" else if (vue.client) "Non connecté" else "Identifiants absents",
                 if (!vue.client) "Importer" else if (vue.connecte) "Reconnecter" else "Se connecter", libre,
                 if (vue.client) vue::connecter else vue::importerClient,
             )
-            if (vue.client) TextButton(vue::importerClient, enabled = libre, contentPadding = PaddingValues(0.dp)) { Text("Changer les identifiants Google") }
+        }
+        if (vue.client) item { Reglage("Identifiants Google", "Fichier JSON du projet Google Cloud", "Changer", libre, vue::importerClient) }
+        item {
             Reglage(
                 "AcoustID", when {
                     !vue.cleAcoustId -> "Reconnaît les morceaux au son. Il faut une clé d'application gratuite."
@@ -116,21 +108,11 @@ internal fun EcranReglages(vue: Vue, m: PaddingValues, cadre: Modifier) {
                 },
                 if (!vue.cleAcoustId) "Ajouter" else if (vue.acoustIdRelie) "Relier à nouveau" else "Relier", libre,
             ) { if (vue.cleAcoustId) vue.relierAcoustId() else saisie = "" }
-            if (vue.cleAcoustId) TextButton({ saisie = "" }, contentPadding = PaddingValues(0.dp)) { Text("Changer la clé AcoustID") }
         }
+        if (vue.cleAcoustId) item { Reglage("Clé AcoustID", "Enregistrée", "Changer", libre) { saisie = "" } }
     }
 }
 
 @Composable
-private fun Titre(texte: String) = Text(texte, Modifier.padding(top = 8.dp, bottom = 4.dp), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
-
-@Composable
-private fun Reglage(titre: String, detail: String, bouton: String, permis: Boolean, action: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(titre, style = MaterialTheme.typography.bodyLarge)
-            Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-        }
-        OutlinedButton(action, enabled = permis) { Text(bouton) }
-    }
-}
+private fun Reglage(titre: String, detail: String, bouton: String, permis: Boolean, action: () -> Unit) =
+    Ligne(titre, detail, lignesDetail = 3, fin = { BoutonSecondaire(action, enabled = permis) { Text(bouton) } })

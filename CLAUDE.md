@@ -15,6 +15,7 @@ Application Android et NixOS (Kotlin Multiplatform, Compose) qui récolte des pl
 - `nix develop` fournit tous les outils (JDK, SDK Android, émulateur).
 - Tout vérifier : `./gradlew test :bureau:installDist :android:assembleDebug`
 - Commande : `bureau/build/install/sillon/bin/sillon`
+- Voir chaque écran sans rien lancer : `./gradlew :bureau:test -Pcaptures`, images dans `bureau/build/captures`. Règles visuelles : `DESIGN.md`.
 - Émulateur sans fenêtre : `sillon-emulateur`. Si le réseau manque : `adb shell cmd wifi connect-network AndroidWifi open`
 
 ## Agent skills

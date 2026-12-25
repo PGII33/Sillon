@@ -11,9 +11,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import kotlinx.coroutines.CompletableDeferred
 import sillon.ui.App
 import java.io.File
@@ -28,16 +25,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            BackHandler(enabled = app.vue.ecran != null) { app.vue.retour() }
-            val sombre = isSystemInDarkTheme()
-            App(
-                app.vue,
-                when {
-                    Build.VERSION.SDK_INT < 31 -> null
-                    sombre -> dynamicDarkColorScheme(this)
-                    else -> dynamicLightColorScheme(this)
-                },
-            )
+            BackHandler(enabled = app.vue.peutRevenir) { app.vue.retour() }
+            App(app.vue)
         }
     }
 
