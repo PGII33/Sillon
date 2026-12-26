@@ -78,6 +78,25 @@ class EtabliTest {
         etabli.reparer(abandonnerVideo = true); assertTrue(File(musique, "a.m4a").exists()); assertEquals(emptyList(), s.avecVideo)
     }
 
+    @Test fun `un doublon se supprime ou s'ignore, un exemplaire de plus est signalé`() {
+        morceau("X/a.mp3"); morceau("Y/a.mp3"); etabli.scanner()
+        val groupe = s.doublons.single()
+        etabli.ignorerDoublon(groupe, true); assertEquals(emptyList(), s.doublons); assertEquals(listOf(groupe), s.doublonsIgnores)
+        etabli.relire(); assertEquals(emptyList(), s.doublons); assertTrue(groupe in DoublonsIgnores(espace.donnees), "retenu d'une fois sur l'autre")
+        morceau("Z/a.mp3"); etabli.scanner(); assertEquals(3, s.doublons.single().size)
+        etabli.ignorerDoublon(s.doublons.single(), true); etabli.ignorerDoublon(s.doublonsIgnores.single(), false); assertEquals(3, s.doublons.single().size)
+        etabli.supprimerDoublon(File(musique, "X/a.mp3")); etabli.supprimerDoublon(File(musique, "Y/a.mp3"))
+        assertEquals(emptyList(), s.doublons); assertNotNull(s.bilan)
+        etabli.supprimerDoublon(File(musique, "Z/a.mp3")); assertTrue(File(musique, "Z/a.mp3").exists(), "jamais le dernier"); assertEquals(1, s.remarques.size)
+        etabli.annuler(s.retouches); assertEquals(3, s.doublons.single().size)
+    }
+
+    @Test fun `les paroles calées du fichier voisin passent avant celles qui ne le sont pas`() {
+        val f = morceau("a.mp3", "mp3|\nPAROLES=simples"); assertEquals(false, etabli.paroles(f)!!.calees)
+        morceau("a.lrc", "[00:01.00]calées"); assertEquals("calées", etabli.paroles(f)!!.lignes.single().texte)
+        assertNull(etabli.paroles(morceau("b.mp3")))
+    }
+
     @Test fun `un dossier ignoré disparaît des résultats`() {
         morceau("a.mp3"); morceau("PGII/b.mp3"); etabli.scanner(); assertEquals(2, s.connus)
         espace.exclusions = listOf("PGII"); etabli.relire()

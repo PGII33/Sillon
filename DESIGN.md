@@ -156,6 +156,8 @@ Coins doux et constants : 6dp pour les petites pochettes et les étiquettes, 12d
 - **Vérification :** le morceau en grand change à chaque case cochée, l'avant et l'après restent alignés, les trois réponses sont fixes en bas. Entrée, flèches et Suppr sur PC.
 - **Lecteur réduit :** au-dessus de la navigation dès qu'un morceau est choisi. L'ouvrir montre la grande pochette, la position et la suite.
 - **Conseil :** une ligne et trois icônes, toujours dans le même ordre : ignorer, plus tard, télécharger (seule en indigo). La ligne reste en place pendant et après le téléchargement.
+- **Essai :** le bouton Écouter d'un conseil est posé sur sa pochette, sous un voile sombre. La lecture propose alors de télécharger.
+- **Paroles :** un écran ouvert depuis la lecture. La ligne chantée est en indigo, les autres discrètes, à la même taille. Toucher une ligne y saute ; défiler suspend le suivi.
 - **État vide :** une icône, ce que l'écran montrera, et l'action qui le remplit.
 
 ## Do's and Don'ts

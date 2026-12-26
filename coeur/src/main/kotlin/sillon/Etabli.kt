@@ -24,6 +24,8 @@ data class SuiviBibliotheque(
     val propositions: List<Proposition> = emptyList(),
     val aReparer: List<Proposition> = emptyList(),
     val doublons: List<List<Proposition>> = emptyList(),
+    /** Ceux que l'utilisateur ne veut plus voir signalés. */
+    val doublonsIgnores: List<List<Proposition>> = emptyList(),
     /** Nul tant que [Etabli.chercherRangements] n'a pas été demandé. */
     val rangements: List<Rangement>? = null,
     val retouches: List<Retouche> = emptyList(),
@@ -126,6 +128,22 @@ class Etabli(
         }.let { "${morceaux(it)} ${pluriel(it, "rangé")}" }
     }
 
+    /** Efface un exemplaire d'un morceau en double, jamais le dernier. Annulable comme une retouche. */
+    fun supprimerDoublon(fichier: File) = travailler("Suppression") { dossier, propositions ->
+        val r = retouches(dossier, propositions)
+        val garde = propositions.doublons().find { g -> g.any { it.fichier == fichier } }?.map { it.fichier }?.firstOrNull { it != fichier && it.exists() }
+        passer(listOf(fichier), { it }) { r.supprimer(it, garde ?: throw RetoucheRefusee("${it.name} n'est plus en double")).fichier }
+            .let { if (it > 0) "Supprimé. Annulable pendant 90 jours dans Modifications faites" else null }
+    }
+
+    /** [ignorer] faux : le doublon est de nouveau signalé. Immédiat, même pendant un travail. */
+    fun ignorerDoublon(groupe: List<Proposition>, ignorer: Boolean) {
+        espace.doublonsIgnores.noter(groupe, ignorer)
+        etat.update { s -> trierDoublons(s.doublons + s.doublonsIgnores).let { (ignores, signales) -> s.copy(doublons = signales, doublonsIgnores = ignores) } }
+    }
+
+    private fun trierDoublons(tous: List<List<Proposition>>) = tous.sortedBy { it.first().fichier }.partition(espace.doublonsIgnores::contains)
+
     /** De la plus récente à la plus ancienne : un morceau retouché deux fois revient à son origine. */
     fun annuler(choisies: List<Retouche>) = travailler("Annulation") { dossier, propositions ->
         val r = retouches(dossier, propositions)
@@ -139,6 +157,16 @@ class Etabli(
         if (!fichier.exists()) return null
         outils.preparerAudio()
         return outils.audio.pochette(fichier)
+    }
+
+    /** Paroles d'un morceau : les siennes, ou celles du fichier .lrc voisin si elles sont mieux calées. À demander hors du fil de l'interface. */
+    fun paroles(fichier: File): Paroles? {
+        if (!fichier.exists()) return null
+        outils.preparerAudio()
+        val siennes = outils.audio.lire(fichier)?.tags?.get(Champ.PAROLES)?.let(Paroles::lire)
+        if (siennes?.calees == true) return siennes
+        val voisines = File(fichier.path.removeSuffix(fichier.extension) + "lrc").takeIf { it.exists() }?.let { Paroles.lire(it.readText()) }
+        return voisines?.takeIf { it.calees || siennes == null } ?: siennes
     }
 
     /** Ce qui est fait le reste. Une écriture en cours va toujours à son terme. */
@@ -198,11 +226,12 @@ class Etabli(
             val annulables = espace.bibliotheque?.let { dossier ->
                 try { avecVerrou(espace.donnees) { retouches(dossier, propositions).annulables() } } catch (_: Exception) { null }
             }
+            val (ignores, signales) = trierDoublons(propositions.doublons())
             etat.update { s ->
                 s.copy(
                     travail = null, lue = true, connus = connus.size, nonReconnus = connus.count { it.note != null },
                     propositions = propositions.enAttente().sortedWith(compareBy({ !it.sure }, { it.fichier })),
-                    aReparer = connus.filter { it.cible != null }, doublons = propositions.doublons(),
+                    aReparer = connus.filter { it.cible != null }, doublons = signales, doublonsIgnores = ignores,
                     rangements = s.rangements?.filter { it.fichier.exists() }, retouches = annulables ?: s.retouches,
                 )
             }

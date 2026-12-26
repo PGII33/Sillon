@@ -58,7 +58,7 @@ class EcransTest {
             override fun ecouter(fichier: File) = error("inutile ici")
             override fun lire(fichier: File): Lecture {
                 val (artiste, album, titre) = fichier.path.removePrefix("$musique/").removeSuffix(".opus").split('/').let { if (it.size == 3) it else listOf(it.first(), "", it.last()) }
-                return Lecture(mapOf(Champ.ARTISTE to artiste, Champ.TITRE to titre.replace(Regex("^\\d\\d "), "")) + if (album.isEmpty()) emptyMap() else mapOf(Champ.ALBUM to album), true, false, duree = 180.0 + titre.length)
+                return Lecture(mapOf(Champ.ARTISTE to artiste, Champ.TITRE to titre.replace(Regex("^\\d\\d "), "")) + if (album.isEmpty()) emptyMap() else mapOf(Champ.ALBUM to album, Champ.GENRE to if (artiste < "J") "Électronique" else "Rock", Champ.PAROLES to PAROLES), true, false, duree = 180.0 + titre.length)
             }
             override fun copierAvecTags(source: File, destination: File, fiche: Fiche) = error("inutile ici")
             override fun modifier(source: File, destination: File, tags: Map<Champ, String>, pochette: ByteArray?) = error("inutile ici")
@@ -73,8 +73,8 @@ class EcransTest {
             Video("l1", "Daft Punk - Digital Love (Official Video)", "Daft Punk", 265), Video("l2", "Sweet Dreams", "La Femme - Topic", 218), Video("l3", "Un nom de musique vraiment long qui ne tient pas sur une ligne", "Une chaîne au nom long elle aussi", 4210),
             Video("l4", "Midnight City", "M83 - Topic", 243), Video("l5", "Polo & Pan - Nanã (Clip officiel)", "Polo & Pan", 232), Video("l6", "Moderat - Bad Kingdom", "Monkeytown", 261), Video("l7", "Bonobo - Kerala", "Bonobo", 238), Video("l8", "Around the World", "Daft Punk - Topic", 429),
         )
-        override fun entrees(playlist: String) = error("inutile ici")
-        override fun details(videos: List<String>) = error("inutile ici")
+        override fun entrees(playlist: String) = listOf(Entree("E", "g", "Justice - Genesis (Official Video)"))
+        override fun details(videos: List<String>) = mapOf("g" to Video("g", "Justice - Genesis (Official Video)", "Justice", 235))
         override fun retirer(entree: String) = error("inutile ici")
         override fun ajouter(playlist: String, video: String) = error("inutile ici")
     }
@@ -96,6 +96,9 @@ class EcransTest {
         override fun choisir(index: Int) {}
         override fun fermer() { etat.value = EtatLecteur() }
     }
+
+    private val PAROLES get() = "Une ligne avant la voix, puis une autre assez longue pour passer à la ligne sur un téléphone/Et la suite//Refrain/Encore le refrain/Une dernière fois/Un couplet/Deux couplets/Trois couplets/Fin"
+        .split('/').mapIndexed { i, t -> "[%02d:%02d.00]%s".format((50 + i * 6) / 60, (50 + i * 6) % 60, t) }.joinToString("\n")
 
     private fun morceau(chemin: String) = File(musique, chemin).apply { parentFile.mkdirs(); writeText(chemin) }
     private fun recolte(debut: Instant, vararg lignes: String) = File(donnees.apply { mkdirs() }, "recoltes.jsonl")
@@ -159,7 +162,7 @@ class EcransTest {
             }
         } finally { surInterface { scene.close() } }
     }
-    private fun nouvelleVue(): Vue { val atelier = Atelier(espace, outils); return Vue(espace, atelier, Etabli(espace, outils), Conseiller(espace, outils, Catalogue(espace, outils), { youtube }, { albums }), Bureau(atelier, FauxLecteur())) }
+    private fun nouvelleVue(): Vue { val atelier = Atelier(espace, outils, { youtube }); return Vue(espace, atelier, Etabli(espace, outils), Conseiller(espace, outils, Catalogue(espace, outils), { youtube }, { albums }), Bureau(atelier, FauxLecteur())) }
 
     @Test fun `tous les écrans s'affichent, sur téléphone et sur PC`() {
         remplir()
@@ -177,13 +180,19 @@ class EcransTest {
                 surInterface { vue.ouvrirAlbum(s.value.albumsProposes.first().conseil) }; capturer("album")
                 surInterface { vue.aller(Onglet.Ecouter); vue.ecouter(vue.catalogue.suivi.value.morceaux, 4) }; capturer("ecouter")
                 surInterface { vue.recherche = "justice" }; capturer("recherche"); surInterface { vue.recherche = "" }
-                surInterface { vue.ouvrir(Ecran.Lecture) }; capturer("lecture")
+                for (c in Classement.entries) { surInterface { vue.classement = c }; capturer("ecouter-" + c.name.lowercase()) }
+                surInterface { vue.ouvrirGroupe(Classement.ARTISTE, vue.catalogue.suivi.value.morceaux.grouper(Classement.ARTISTE).first { it.morceaux.size > 2 }) }; capturer("artiste")
+                surInterface { vue.classement = null; vue.ouvrir(Ecran.Lecture) }; capturer("lecture")
+                surInterface { vue.ouvrir(Ecran.Paroles) }; capturer("paroles")
+                val essaye = s.value.aimees!!.first()
+                surInterface { vue.ecouter(listOf(Morceau(File(donnees, "essais/x"), essaye.titre, essaye.artiste, duree = 265, conseil = essaye)), 0); vue.ouvrir(Ecran.Lecture) }; capturer("essai")
+                surInterface { vue.aller(Onglet.Conseils); vue.rayon = Rayon.Aimees }; capturer("conseils-essai")
                 surInterface { s.value.decisions.values.forEach { vue.decider(it.conseil, null) } }
                 surInterface { vue.aller(Onglet.Verifier) }; capturer("verifier")
                 surInterface { vue.examiner(vue.aVerifier(vue.etabli.suivi.value).first()) }; capturer("examen")
                 surInterface { vue.confirmerTout = true }; capturer("tout-accepter"); surInterface { vue.confirmerTout = false }
                 surInterface { vue.aller(Onglet.Bibliotheque) }; capturer("bibliotheque")
-                for (e in Ecran.entries - Ecran.Examen) {
+                for (e in Ecran.entries - setOf(Ecran.Examen, Ecran.Groupe, Ecran.Paroles, Ecran.Lecture)) {
                     surInterface {
                         vue.aller(Onglet.Bibliotheque)
                         when (e) { Ecran.Historique -> vue.ouvrirHistorique(); Ecran.Exclusions -> vue.ouvrirExclusions(); else -> vue.ouvrir(e) }
@@ -192,6 +201,16 @@ class EcransTest {
             }
         }
         montrer(nouvelleVue(), "tel-grand", 390, 844, false, lettres = 1.3f) { capturer -> capturer("recolte") }
+    }
+
+    @Test fun `un morceau déjà là peut quitter sa playlist`() {
+        remplir()
+        for ((nom, largeur) in mapOf("tel" to 390, "pc" to 1040)) {
+            val vue = nouvelleVue()
+            val fil = kotlin.concurrent.thread { vue.atelier.recolter() }
+            montrer(vue, nom, largeur, 760, false) { capturer -> assertIs<Question.Ressemble>(vue.atelier.suivi.value.question); capturer("question") }
+            vue.atelier.arreter(); fil.join(5_000)
+        }
     }
 
     @Test fun `la première utilisation guide, une connexion perdue se répare`() {

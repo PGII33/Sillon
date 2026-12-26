@@ -6,6 +6,9 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.util.Base64
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -108,6 +111,12 @@ internal class FilArretable(action: Runnable) : Thread(action) {
     override fun interrupt() { super.interrupt(); processus?.destroy() }
 }
 
+/** Exécute [action] à part et l'attend : interrompre le fil appelant arrête aussi le programme en cours. */
+internal fun <T> arretable(action: () -> T): T {
+    val fil = Executors.newSingleThreadExecutor(::FilArretable)
+    try { return fil.submit(Callable { action() }).get() } catch (e: ExecutionException) { throw e.cause ?: e } finally { fil.shutdownNow() }
+}
+
 internal fun suivreOctets(processus: Process, lire: (InputStream) -> Unit): Int {
     val fil = Thread.currentThread() as? FilArretable
     fil?.processus = processus
@@ -151,7 +160,7 @@ class Ffmpeg(
     private val programme: Programme = Programme("ffmpeg"),
     private val lecteur: Programme = Programme("ffprobe"),
 ) : OutilsAudio {
-    private class Contenu(val tags: Map<String, String>, val pochette: Boolean, val image: Boolean, val cible: String?, val conteneur: Boolean, val duree: Double)
+    private class Contenu(val tags: Map<String, String>, val pochette: Boolean, val image: Boolean, val cible: String?, val conteneur: Boolean, val duree: Double, val aac: Boolean)
 
     private fun ouvrir(fichier: File): Contenu? {
         val sortie = StringBuilder()
@@ -174,7 +183,7 @@ class Ffmpeg(
             "flac" -> "flac"
             else -> null
         }
-        return Contenu(tags, pochettes.isNotEmpty(), films.isNotEmpty(), cible, cible !in setOf("opus", "ogg") || "ogg" in conteneur, json.objet("format")?.texte("duration")?.toDoubleOrNull() ?: 0.0)
+        return Contenu(tags, pochettes.isNotEmpty(), films.isNotEmpty(), cible, cible !in setOf("opus", "ogg") || "ogg" in conteneur, json.objet("format")?.texte("duration")?.toDoubleOrNull() ?: 0.0, son.texte("codec_name") == "aac")
     }
 
     override fun lire(fichier: File): Lecture? {
@@ -244,7 +253,9 @@ class Ffmpeg(
 
     override fun sceau(fichier: File): String? {
         val sortie = StringBuilder()
-        val code = lancer(listOf("-v", "quiet", "-i", fichier.path, "-map", "0:a:0", "-c", "copy", "-f", "md5", "-")) { sortie.append(it) }
+        // Dans un « .aac » brut, chaque bloc de son porte un en-tête que le M4A n'a pas : sans l'ôter, le même son semblerait différent.
+        val sansEntetes = if (ouvrir(fichier)?.aac == true) listOf("-bsf:a", "aac_adtstoasc") else emptyList()
+        val code = lancer(listOf("-v", "quiet", "-i", fichier.path, "-map", "0:a:0", "-c", "copy") + sansEntetes + listOf("-f", "md5", "-")) { sortie.append(it) }
         return sortie.toString().takeIf { code == 0 && it.startsWith("MD5=") }
     }
 

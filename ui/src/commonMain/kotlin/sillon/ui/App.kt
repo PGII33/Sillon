@@ -68,7 +68,7 @@ private fun Ecrans(vue: Vue, bulle: SnackbarHostState, large: Boolean) {
             TopAppBar(
                 title = {
                     if (ecran == null) Text(vue.onglet.titre, Modifier.padding(start = if (large) 8.dp else 0.dp), style = MaterialTheme.typography.headlineMedium)
-                    else Text(if (ecran == Ecran.Examen) titreExamen(vue) else ecran.titre, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    else Text(if (ecran == Ecran.Examen) titreExamen(vue) else if (ecran == Ecran.Groupe) titreGroupe(vue) else ecran.titre, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
                 navigationIcon = { if (ecran != null) BoutonIcone(Icones.Retour, "Retour", action = vue::retour) },
                 actions = {
@@ -118,6 +118,8 @@ private fun Ecrans(vue: Vue, bulle: SnackbarHostState, large: Boolean) {
                     Ecran.Exclusions -> EcranExclusions(vue, marges)
                     Ecran.Lecture -> EcranLecture(vue, marges)
                     Ecran.Album -> EcranAlbum(vue, marges)
+                    Ecran.Paroles -> EcranParoles(vue, marges)
+                    Ecran.Groupe -> EcranGroupe(vue, marges)
                     null -> when (onglet) {
                         Onglet.Recolte -> EcranRecolte(vue, marges)
                         Onglet.Conseils -> EcranConseils(vue, marges)

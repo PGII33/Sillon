@@ -36,7 +36,8 @@ internal fun EcranBibliotheque(vue: Vue, m: PaddingValues) {
                 if (vue.aVerifier(s).isNotEmpty()) Rubrique(Icones.Verifier, "À vérifier", morceaux(vue.aVerifier(s).size)) { vue.aller(Onglet.Verifier) }
                 if (s.aReparer.isNotEmpty()) Rubrique(Icones.Reparer, "Extensions à réparer", morceaux(s.aReparer.size)) { vue.ouvrir(Ecran.Reparations) }
                 if (s.connus > 0) Rubrique(Icones.Ranger, "Rangement", "Artiste/Album/01 Titre") { vue.ouvrir(Ecran.Rangements) }
-                if (s.doublons.isNotEmpty()) Rubrique(Icones.Doublons, "Doublons", "${morceaux(s.doublons.size)} en plusieurs exemplaires") { vue.ouvrir(Ecran.Doublons) }
+                if (s.doublons.isNotEmpty() || s.doublonsIgnores.isNotEmpty())
+                    Rubrique(Icones.Doublons, "Doublons", if (s.doublons.isEmpty()) compter(s.doublonsIgnores.size, "ignoré") else "${morceaux(s.doublons.size)} en plusieurs exemplaires") { vue.ouvrir(Ecran.Doublons) }
                 if (s.retouches.isNotEmpty()) Rubrique(Icones.Annuler, "Modifications faites", "${s.retouches.size}, annulables pendant 90 jours") { vue.ouvrir(Ecran.Retouches) }
                 Rubrique(Icones.Ignorer, "Dossiers ignorés", vue.exclusions.joinToString().ifEmpty { "Aucun" }) { vue.ouvrirExclusions() }
             }
@@ -84,19 +85,43 @@ internal fun EcranReparations(vue: Vue, m: PaddingValues) {
 @Composable
 internal fun EcranDoublons(vue: Vue, m: PaddingValues) {
     val s by vue.etabli.suivi.collectAsState()
+    var aSupprimer by remember { mutableStateOf<java.io.File?>(null) }
+    aSupprimer?.let { f ->
+        AlertDialog(
+            onDismissRequest = { aSupprimer = null },
+            title = { Text("Supprimer cet exemplaire ?") },
+            text = { Text("${vue.chemin(f)} sera effacé, un autre reste. Annulable pendant 90 jours dans Modifications faites.") },
+            confirmButton = { TextButton({ vue.supprimerDoublon(f); aSupprimer = null }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Supprimer") } },
+            dismissButton = { TextButton({ aSupprimer = null }) { Text("Garder") } },
+        )
+    }
     Grille(m, colonnes = false) {
-        if (s.doublons.isEmpty()) item { Vide(Icones.Fait, "Aucun doublon", "Aucun morceau scanné n'est présent deux fois.") }
-        else item { Discret("Même titre, même artiste, même durée. Sillon n'efface rien : à toi de choisir.") }
-        items(s.doublons) { groupe ->
+        if (s.doublons.isEmpty()) item { Vide(Icones.Fait, "Aucun doublon", if (s.doublonsIgnores.isEmpty()) "Aucun morceau scanné n'est présent deux fois." else "Seuls restent ceux que tu ignores.") }
+        else item { Discret("Même titre, même artiste, même durée. Touche un morceau pour l'écouter.") }
+        remarques(s)
+        items(s.doublons, { it.first().fichier.path }) { groupe ->
             Column(Modifier.padding(top = 16.dp)) {
-                groupe.forEach { p ->
-                    Ligne(vue.chemin(p.fichier), "${p.duree / 60}:${"%02d".format(p.duree % 60)}, ${p.taille / 1024} Ko", debut = { Pochette(vue, p.fichier, 48.dp) })
-                }
-                HorizontalDivider(Modifier.padding(top = 16.dp))
+                groupe.forEach { p -> Exemplaire(vue, groupe, p) { TextButton({ aSupprimer = p.fichier }, enabled = s.travail == null) { Text("Supprimer") } } }
+                TextButton({ vue.ignorerDoublon(groupe, true) }) { Text(if (groupe.size == 2) "Garder les deux" else "Tous les garder") }
+                HorizontalDivider(Modifier.padding(top = 8.dp))
+            }
+        }
+        if (s.doublonsIgnores.isNotEmpty()) item("ignores") { Titre("Ignorés (${s.doublonsIgnores.size})") }
+        items(s.doublonsIgnores, { "i" + it.first().fichier.path }) { groupe ->
+            Column(Modifier.padding(top = 8.dp)) {
+                groupe.forEach { p -> Exemplaire(vue, groupe, p) }
+                TextButton({ vue.ignorerDoublon(groupe, false) }) { Text("Signaler à nouveau") }
+                HorizontalDivider(Modifier.padding(top = 8.dp))
             }
         }
     }
 }
+
+@Composable
+private fun Exemplaire(vue: Vue, groupe: List<Proposition>, p: Proposition, action: (@Composable () -> Unit)? = null) = Ligne(
+    vue.chemin(p.fichier), "${duree(p.duree)}, ${"%.1f".format(java.util.Locale.FRANCE, p.taille / 1_000_000.0)} Mo", ouvrir = { vue.ecouterFichiers(groupe.map { it.fichier }, p.fichier) },
+    debut = { Pochette(vue, p.fichier, 48.dp) }, fin = action,
+)
 
 @Composable
 internal fun EcranRangements(vue: Vue, m: PaddingValues) {
@@ -147,8 +172,8 @@ internal fun EcranRetouches(vue: Vue, m: PaddingValues) {
             item { Titre(jour.enMots()) { if (i == 0) TextButton({ confirmer = true }, enabled = libre) { Text("Tout annuler") } } }
             items(liste, { it.id }) { r ->
                 Ligne(
-                    vue.nom(r.vers).titre, r.champs.joinToString { it.nom.lowercase() }.replaceFirstChar { it.uppercase() }.ifEmpty { "Avant : ${vue.chemin(r.fichier)}" },
-                    lignesDetail = 2, debut = { Pochette(vue, r.vers, 48.dp) }, fin = { TextButton({ vue.annulerRetouches(listOf(r)) }, enabled = libre) { Text("Annuler") } },
+                    vue.nom(r.vers).titre, r.champs.joinToString { it.nom.lowercase() }.replaceFirstChar { it.uppercase() }.ifEmpty { (if (r.suppression) "Supprimé : " else "Avant : ") + vue.chemin(r.fichier) },
+                    lignesDetail = 2, debut = { Pochette(vue, r.vers, 48.dp) }, fin = { TextButton({ vue.annulerRetouches(listOf(r)) }, enabled = libre) { Text(if (r.suppression) "Restaurer" else "Annuler") } },
                 )
             }
         }

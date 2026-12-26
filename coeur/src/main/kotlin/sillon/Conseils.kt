@@ -80,21 +80,40 @@ internal class Decisions(donnees: File) {
     )
 }
 
-/** Sait si un conseil est déjà dans la bibliothèque : même vidéo, ou même titre, même artiste et même version. */
-internal class Presence(morceaux: List<Morceau>) {
+/**
+ * Sait si un conseil est déjà dans la bibliothèque : même vidéo, ou même titre, même artiste et même version.
+ * Des étiquettes fausses ne cachent pas un morceau que son nom de fichier ou son album désignent. [dossier] : la bibliothèque.
+ */
+internal class Presence(morceaux: List<Morceau>, dossier: File?) {
     private val videos = morceaux.filter { it.video != null }.associateBy { it.video!! }
-    private val identites = morceaux.filter { it.identite.isNotEmpty() }.associateBy { it.identite }
+    private val identites = HashMap<String, Morceau>()
+    private val dansAlbum = HashMap<String, Morceau>()
+
+    init {
+        fun retenir(titre: String, artiste: String, m: Morceau) { identiteDe(titre, artiste).let { if (it.isNotEmpty()) identites.putIfAbsent(it, m) } }
+        // Les étiquettes d'abord : ce qui se déduit ne les contredit jamais.
+        morceaux.forEach { retenir(it.titre, it.artiste, it) }
+        morceaux.forEach { m ->
+            m.artisteAlbum?.let { retenir(m.titre, it, m) }
+            deduire(m.titre, m.artiste).let { retenir(it.titre, it.artiste, m) }
+            Morceau.depuisNom(m.fichier, dossier).let { if (memeVersion(it.titre, m.titre)) retenir(it.titre, it.artiste, m) }
+            m.album?.let { cleAlbum(it, m.titre) }?.let { dansAlbum.putIfAbsent(it, m) }
+        }
+    }
+
+    private fun cleAlbum(album: String, titre: String) = titreComparable(sansRemaster(titre)).let { t -> if (t.isEmpty()) null else "${titreComparable(album)}\n$t" }
 
     fun de(c: Conseil): File? = (c.video?.let { videos[it.id] } ?: identites[identiteDe(c.titre, c.artiste)]
         // « Titre - Artiste » : certaines chaînes écrivent à l'envers.
-        ?: c.video?.let { identites[identiteDe(c.artiste, c.titre)] })?.fichier
+        ?: c.video?.let { identites[identiteDe(c.artiste, c.titre)] }
+        ?: c.album?.takeIf { !c.entier }?.let { a -> cleAlbum(a.titre, c.titre)?.let(dansAlbum::get) })?.fichier
 }
 
 /** La vidéo qui porte ce morceau : même titre, même artiste, même version, et durée à quelques secondes près. La chaîne de l'artiste d'abord. */
 internal fun meilleureVideo(c: Conseil, videos: List<Video>): Video? {
     val candidat = Candidat(sansRemaster(c.titre), listOf(c.artiste), c.duree.toDouble())
     return videos.filter { v -> v.duree > 0 && abs(v.duree - c.duree) <= 4 && Correspondance(v).let { it.concorde(candidat) || it.confirme(candidat) } }
-        .minWithOrNull(compareBy({ mots(it.chaine.removeSuffix(" - Topic").removeSuffix("VEVO")).replace(" ", "") != mots(c.artiste).replace(" ", "") }, { abs(it.duree - c.duree) }))
+        .minWithOrNull(compareBy({ artisteComparable(it.chaine.removeSuffix(" - Topic").removeSuffix("VEVO")) != artisteComparable(c.artiste) }, { abs(it.duree - c.duree) }))
 }
 
 /** Ce que le cœur attend d'un service qui connaît les albums. */

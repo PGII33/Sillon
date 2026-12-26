@@ -16,6 +16,12 @@ sealed interface Question {
     data class Ressemble(override val video: Video, val existant: File) : Question
 }
 
+enum class Reponse {
+    TELECHARGER, LAISSER,
+    /** À une [Question.Ressemble] : c'est bien le même morceau, l'entrée peut quitter sa playlist. */
+    RETIRER,
+}
+
 sealed interface Resultat {
     /** [aCompleter] : aucune métadonnée sûre, seuls titre et artiste viennent de YouTube. */
     data class Acquis(val fichier: File, val aCompleter: Boolean = false) : Resultat
@@ -71,13 +77,13 @@ class Recolte(
     private val reservees = HashSet<String>()
 
     /**
-     * [demander] rend vrai pour télécharger quand même. [suivi] peut venir de plusieurs fils à la fois.
+     * [suivi] peut venir de plusieurs fils à la fois.
      * [annoncer] reçoit le nombre de vidéos dès qu'il est connu.
      * Interrompre le fil appelant arrête la récolte et ses programmes ; la suivante reprendra la suite.
      */
     fun lancer(
         sources: List<PlaylistSource>,
-        demander: (Question) -> Boolean,
+        demander: (Question) -> Reponse,
         annoncer: (Int) -> Unit = {},
         suivi: (titre: String, Resultat) -> Unit,
     ): Bilan = avecVerrou(donnees) {
@@ -97,7 +103,7 @@ class Recolte(
         val passage = Passages(donnees).commencer(choisie = true)
         val connues = videos.associateBy { it.id }
         try {
-            acquerirTout(connues.mapValues { it.value.titre }, { connues }, true, { true }, Journal(File(donnees, "journal.jsonl"))) { id, r ->
+            acquerirTout(connues.mapValues { it.value.titre }, { connues }, true, { Reponse.TELECHARGER }, Journal(File(donnees, "journal.jsonl"))) { id, r ->
                 passage.noter(id, connues.getValue(id).titre, r)
                 suivi(id, r)
             }.also { passage.finir(BilanRetraits(0, 0, null)) }
@@ -105,7 +111,7 @@ class Recolte(
     }
 
     private fun recolter(
-        youtube: PlaylistsYoutube, sources: List<PlaylistSource>, demander: (Question) -> Boolean, annoncer: (Int) -> Unit, suivi: (String, Resultat) -> Unit,
+        youtube: PlaylistsYoutube, sources: List<PlaylistSource>, demander: (Question) -> Reponse, annoncer: (Int) -> Unit, suivi: (String, Resultat) -> Unit,
         historique: Historique, retraits: Retraits, passage: Passages.EnCours,
     ): Map<String, Resultat> {
         val titres = LinkedHashMap<String, String>()
@@ -144,7 +150,7 @@ class Recolte(
 
     /** [titres] : par vidéo. [reessayer] : même les échecs définitifs. [conclu] reçoit le sort de chaque vidéo, une fois. */
     private fun acquerirTout(
-        titres: Map<String, String>, details: (List<String>) -> Map<String, Video>, reessayer: Boolean, demander: (Question) -> Boolean, journal: Journal,
+        titres: Map<String, String>, details: (List<String>) -> Map<String, Video>, reessayer: Boolean, demander: (Question) -> Reponse, journal: Journal,
         conclu: (String, Resultat) -> Unit,
     ): Map<String, Resultat> {
         val resultats = ConcurrentHashMap<String, Resultat>()
@@ -184,7 +190,16 @@ class Recolte(
                 Question.TropLongue(video).takeIf { video.duree > options.dureeMaxSansDemander },
                 bibliotheque.ressemblance(deduire(video.titre, video.chaine))?.let { Question.Ressemble(video, it) },
             )
-            questions.all(demander).also { if (!it) conclure(video.id, Resultat.Ecarte) }
+            val refus = questions.firstNotNullOfOrNull { q -> demander(q).takeIf { it != Reponse.TELECHARGER }?.let { q to it } }
+            if (refus != null) {
+                val (question, reponse) = refus
+                if (reponse == Reponse.RETIRER && question is Question.Ressemble) {
+                    // L'utilisateur reconnaît son morceau : il est acquis, sans rien télécharger.
+                    journal.noter(Avancement(video.id, Etat.ACQUIS, fichier = question.existant.path))
+                    conclure(video.id, Resultat.DejaAcquis(question.existant))
+                } else conclure(video.id, Resultat.Ecarte)
+            }
+            refus == null
         }
 
         // 3. Téléchargements, puis nouvelles tentatives espacées pour ce qui peut encore réussir.

@@ -161,13 +161,18 @@ private class Recolter : Commande("recolter", "Télécharge les morceaux des pla
         if (echecs > 0) throw ProgramResult(2)
     }
 
-    private fun demander(q: Question): Boolean = oui || YesNoPrompt(
-        when (q) {
-            is Question.TropLongue -> "« ${q.video.titre} » dure ${q.video.duree / 60} minutes. Télécharger ?"
-            is Question.Ressemble -> "« ${q.video.titre} » ressemble à ${q.existant.name}, déjà dans la bibliothèque. Télécharger quand même ?"
-        },
-        terminal, default = false,
-    ).ask() == true
+    private fun demander(q: Question): Reponse {
+        if (oui) return Reponse.TELECHARGER
+        val question = when (q) {
+            is Question.TropLongue -> "« ${q.video.titre} » dure ${q.video.duree / 60} minutes.\n  t = télécharger, Entrée = laisser"
+            is Question.Ressemble -> "« ${q.video.titre} » ressemble à ${q.existant.name}, déjà dans la bibliothèque.\n  t = télécharger quand même, r = retirer de la playlist, Entrée = laisser"
+        }
+        return when (terminal.prompt(question, default = "", showDefault = false)?.trim()?.lowercase()) {
+            "t" -> Reponse.TELECHARGER
+            "r" -> if (q is Question.Ressemble) Reponse.RETIRER else Reponse.LAISSER
+            else -> Reponse.LAISSER
+        }
+    }
 }
 
 private class AfficherHistorique : Commande("historique", "Liste les entrées retirées des playlists sources.") {
@@ -221,7 +226,7 @@ private class Scanner : Commande("scanner", "Cherche les métadonnées manquante
         echo("${bilan.lus} lus, ${bilan.inchanges} inchangés. ${attente.count { it.sure }} propositions sûres, ${attente.count { !it.sure }} douteuses : sillon propositions")
         val faux = propositions.connus().count { it.cible != null }
         if (faux > 0) echo("$faux fichiers ont une extension fausse ou peu lisible : sillon reparer")
-        propositions.doublons().size.let { if (it > 0) echo("$it morceaux semblent en double : sillon doublons") }
+        propositions.doublons().count { it !in espace.doublonsIgnores }.let { if (it > 0) echo("$it morceaux semblent en double : sillon doublons") }
         metadonnees.avis.forEach { echo("Note : $it.") }
     }
 }
@@ -315,7 +320,7 @@ private class Ranger : Commande("ranger", "Renomme et déplace les morceaux exis
 
 private class Doublons : Commande("doublons", "Montre les morceaux présents plusieurs fois, d'après le dernier scan. N'efface rien.") {
     override fun executer() {
-        val groupes = espace.propositions().doublons()
+        val groupes = espace.propositions().doublons().filterNot(espace.doublonsIgnores::contains)
         if (groupes.isEmpty()) echo("Aucun doublon connu.")
         groupes.forEach { g -> echo(g.joinToString("\n") { "${it.duree / 60}:${"%02d".format(it.duree % 60)}  ${it.taille / 1024} Ko  ${chemin(it.fichier)}" } + "\n") }
     }
@@ -331,7 +336,7 @@ private class Annuler : Commande("annuler", "Rend un morceau exactement comme av
             val liste = retouches.annulables()
             if (id == null && !tout) {
                 if (liste.isEmpty()) echo("Aucune modification à annuler.")
-                liste.forEach { r -> echo("${JOUR.format(r.date)}  ${r.id}  ${chemin(r.fichier)} : ${r.champs.joinToString { it.nom.lowercase() }.ifEmpty { "devenu ${chemin(r.vers)}" }}") }
+                liste.forEach { r -> echo("${JOUR.format(r.date)}  ${r.id}  ${chemin(r.fichier)} : ${r.champs.joinToString { it.nom.lowercase() }.ifEmpty { if (r.suppression) "supprimé" else "devenu ${chemin(r.vers)}" }}") }
             } else {
                 val choisies = if (tout) liste else liste.filter { it.id == id }.ifEmpty { arreter("Aucune modification $id.") }
                 // De la plus récente à la plus ancienne : un morceau retouché deux fois revient à son origine.

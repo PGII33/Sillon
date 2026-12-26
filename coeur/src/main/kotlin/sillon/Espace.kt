@@ -87,6 +87,7 @@ class Espace(private val config: File, val donnees: File, private val parDefaut:
     }
     /** Image d'un changement de pochette, sans relire toutes les propositions. */
     fun pochetteProposee(c: Changement) = File(dossierPochettes(donnees), c.apres)
+    val doublonsIgnores by lazy { DoublonsIgnores(donnees) }
     fun retouches(bibliotheque: Bibliotheque, audio: OutilsAudio, propositions: Propositions) = Retouches(donnees, bibliotheque, audio, propositions)
 
     // ---- Images des conseils

@@ -29,6 +29,8 @@ data class SuiviConseils(
     val total: Int = 0,
     /** Ce que l'utilisateur doit savoir sur les derniers téléchargements. */
     val avis: Set<String> = emptySet(),
+    /** Celui dont le son se prépare pour l'essayer. */
+    val essai: String? = null,
 ) {
     val aimeesProposees: List<Conseil> by lazy { aimees.orEmpty().filter { it.cle !in decisions } }
     val albumsProposes: List<AlbumConseille> by lazy { albums.orEmpty().filter { it.conseil.cle !in decisions } }
@@ -71,7 +73,7 @@ class Conseiller(
         if (!catalogue.suivi.value.lu || force) catalogue.relire()
         val morceaux = catalogue.suivi.value.morceaux
         val change = morceaux != vu
-        val presence = Presence(morceaux)
+        val presence = Presence(morceaux, espace.bibliotheque)
         val perimees = force || videosAimees == null || System.currentTimeMillis() - lues > HEURE_MS
         if (change || perimees) chercherAimees(presence, perimees)
         if (change || force || etat.value.erreurAlbums != null) chercherAlbums(morceaux, presence)
@@ -212,6 +214,7 @@ class Conseiller(
         val trouvees = ConcurrentHashMap<Conseil, Video>()
         lot.forEach { c -> c.video?.let { trouvees[c] = it } }
         if (aChercher.isEmpty()) return trouvees
+        val presence = Presence(catalogue.suivi.value.morceaux, espace.bibliotheque)
         val faits = AtomicInteger()
         fun annoncer() = etat.update { it.copy(etape = "Recherche sur YouTube : ${faits.get()} sur ${aChercher.size}") }
         annoncer()
@@ -219,9 +222,10 @@ class Conseiller(
         try {
             aChercher.map { c ->
                 fils.submit {
-                    val nom = "${c.artiste} ${sansRemaster(c.titre)}"
-                    val video = listOf(nom, "$nom topic").firstNotNullOfOrNull { meilleureVideo(c, outils.telechargeur.chercher(it)) }
-                    if (video != null) trouvees[c] = video else conclure(c, Resultat.Echec("Introuvable sur YouTube", definitif = false))
+                    // Arrivé dans la bibliothèque depuis que le conseil est affiché.
+                    val present = presence.de(c)?.takeIf { it.exists() }
+                    val video = if (present == null) videoDe(c) else null
+                    if (video != null) trouvees[c] = video else conclure(c, present?.let(Resultat::DejaAcquis) ?: Resultat.Echec(INTROUVABLE, definitif = false))
                     faits.incrementAndGet(); annoncer()
                 }
             }.forEach { try { it.get() } catch (e: ExecutionException) { throw e.cause ?: e } }
@@ -232,7 +236,55 @@ class Conseiller(
         return trouvees
     }
 
+    private fun videoDe(c: Conseil): Video? {
+        val nom = "${c.artiste} ${sansRemaster(c.titre)}"
+        return listOf(nom, "${c.artiste} ${titreAChercher(c.titre)}", "$nom topic").distinct().firstNotNullOfOrNull { meilleureVideo(c, outils.telechargeur.chercher(it)) }
+    }
+
+    // ---- Essai
+
+    /**
+     * Le son d'un conseil, gardé hors de la bibliothèque le temps de l'écouter. Null si c'est impossible : [SuiviConseils.echecs] dit pourquoi.
+     * S'exécute sur le fil appelant ; l'interrompre y renonce.
+     */
+    fun essayer(c: Conseil): Morceau? {
+        etat.update { it.copy(essai = c.cle, echecs = it.echecs - c.cle) }
+        try {
+            val raison = try {
+                when (val r = arretable { outils.preparer {}; recevoir(c) }) {
+                    is Telechargement.Recu -> return Morceau(r.fichier, c.titre, c.artiste, c.album?.titre, piste = c.piste, duree = c.duree, conseil = c)
+                    is Telechargement.Rate -> r.raison
+                }
+            } catch (e: InterruptedException) { throw e } catch (e: Exception) { expliquer(e) }
+            etat.update { it.copy(echecs = it.echecs + (c.cle to raison)) }
+            return null
+        } finally { etat.update { if (it.essai == c.cle) it.copy(essai = null) else it } }
+    }
+
+    private fun recevoir(c: Conseil): Telechargement {
+        val video = c.video ?: videoDe(c) ?: return Telechargement.Rate(INTROUVABLE, definitif = false)
+        val dossier = File(espace.donnees, "essais")
+        val gardes = dossier.listFiles().orEmpty().filter { it.isFile }.sortedByDescending { it.lastModified() }
+        gardes.find { it.nameWithoutExtension == video.id }?.let { it.setLastModified(System.currentTimeMillis()); return Telechargement.Recu(it) }
+        gardes.drop(ESSAIS_GARDES - 1).forEach { it.delete() }
+        val chantier = File(dossier, "en-cours").apply { mkdirs() }
+        try {
+            var sort: Telechargement = Telechargement.Rate("YouTube n'a rien envoyé", definitif = false)
+            for (complet in listOf(false, true)) {
+                outils.telechargeur.telecharger(listOf(video.id), chantier, mp3 = false, complet) { _, r -> sort = r }
+                (sort as? Telechargement.Recu)?.let { recu ->
+                    val garde = File(dossier, recu.fichier.name)
+                    return if (recu.fichier.renameTo(garde)) Telechargement.Recu(garde) else Telechargement.Rate("Impossible d'écrire $garde", definitif = false)
+                }
+            }
+            return sort
+        } finally { chantier.listFiles().orEmpty().filter { it.name.startsWith(video.id) }.forEach { it.delete() } }
+    }
+
     private companion object {
+        const val INTROUVABLE = "Introuvable sur YouTube"
+        /** Les derniers essais, pour les réécouter sans attendre. */
+        const val ESSAIS_GARDES = 5
         const val HEURE_MS = 60 * 60_000L
         fun premierArtiste(m: Morceau) = m.artisteAlbum ?: Fiche(m.titre, m.artiste).dossierArtiste
     }

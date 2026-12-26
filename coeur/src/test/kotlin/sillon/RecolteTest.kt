@@ -42,7 +42,7 @@ class RecolteTest {
         override fun copierAvecTags(source: File, destination: File, fiche: Fiche) = destination.writeText("${fiche.tags()}")
     }
 
-    private fun recolter(options: Options = Options(), demander: (Question) -> Boolean = { error("question inattendue : $it") }) =
+    private fun recolter(options: Options = Options(), demander: (Question) -> Reponse = { error("question inattendue : $it") }) =
         Recolte(youtube, telechargeur, audio, Bibliotheque(musique), donnees, options.copy(attentesMs = listOf(0, 0), retirer = false))
             .lancer(listOf(PlaylistSource("PL", "Test")), demander) { _, _ -> }.resultats
 
@@ -110,7 +110,7 @@ class RecolteTest {
         video("dup", titre = "Orelsan - Basique (Clip officiel)")
         File(musique, "Orelsan - Basique.mp3").writeText("ancien")
         val questions = ArrayList<Question>()
-        val r = recolter { questions += it; it is Question.TropLongue }
+        val r = recolter { questions += it; if (it is Question.TropLongue) Reponse.TELECHARGER else Reponse.LAISSER }
         assertEquals(setOf("long", "dup"), questions.map { it.video.id }.toSet())
         assertIs<Resultat.Acquis>(r["long"])
         assertEquals(Resultat.Ecarte, r["dup"])
@@ -142,14 +142,14 @@ class RecolteTest {
             override fun telecharger(videos: List<String>, dossier: File, mp3: Boolean, complet: Boolean, suivi: (String, Telechargement) -> Unit) = throw IOException("yt-dlp absent")
         }
         assertFailsWith<IOException> {
-            Recolte(youtube, casse, audio, Bibliotheque(musique), donnees, Options(retirer = false)).lancer(listOf(PlaylistSource("PL", "T")), { true }) { _, _ -> }
+            Recolte(youtube, casse, audio, Bibliotheque(musique), donnees, Options(retirer = false)).lancer(listOf(PlaylistSource("PL", "T")), { Reponse.TELECHARGER }) { _, _ -> }
         }
         assertIs<Resultat.Acquis>(recolter()["a"])
     }
 
     @Test fun `une seule récolte à la fois`() {
         video("long", duree = 3600)
-        recolter { assertFailsWith<RecolteEnCours> { recolter() }; true }
+        recolter { assertFailsWith<RecolteEnCours> { recolter() }; Reponse.TELECHARGER }
     }
 
     @Test fun `les erreurs de yt-dlp sont comprises`() {

@@ -56,9 +56,22 @@ class AtelierTest {
         repeat(3) { video("v$it", duree = 3600) }
         val fil = thread { atelier.recolter() }
         attendre { atelier.suivi.value.question != null }
-        Thread.sleep(50); atelier.repondre(false, pourToutes = true)
+        Thread.sleep(50); atelier.repondre(Reponse.LAISSER, pourToutes = true)
         fil.join(10_000)
         assertEquals(3, atelier.suivi.value.bilan!!.resultats.values.count { it == Resultat.Ecarte })
+    }
+
+    @Test fun `une réponse pour toutes ne déborde pas sur un autre genre de question`() {
+        listOf("a", "b").forEach { n -> video(n); File(racine, "musique/A - $n.mp3").apply { parentFile.mkdirs(); writeText("ancien") } }
+        video("long", duree = 3600)
+        val fil = thread { atelier.recolter() }
+        attendre { atelier.suivi.value.question is Question.Ressemble }
+        Thread.sleep(50); atelier.repondre(Reponse.RETIRER, pourToutes = true)
+        attendre { atelier.suivi.value.question is Question.TropLongue }
+        Thread.sleep(50); atelier.repondre(Reponse.LAISSER)
+        fil.join(10_000)
+        val bilan = atelier.suivi.value.bilan!!
+        assertEquals(2, bilan.resultats.values.count { it is Resultat.DejaAcquis }); assertEquals(2, bilan.retraits.faits); assertEquals(Resultat.Ecarte, bilan.resultats["long"])
     }
 
     @Test fun `seule, une récolte n'attend personne`() {

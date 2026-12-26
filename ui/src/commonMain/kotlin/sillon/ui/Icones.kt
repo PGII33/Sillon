@@ -43,6 +43,7 @@ internal object Icones {
     val Suivant = icone("M6 6v12l9 -6zM18.5 6v12")
     val Precedent = icone("M18 6v12l-9 -6zM5.5 6v12")
     val Melanger = icone("M4 7h2.5c5 0 5.5 10 10.5 10h3M4 17h2.5c1.6 0 2.8 -1 3.7 -2.4M13.3 9.4c0.9 -1.4 2.1 -2.4 3.7 -2.4h3M17.5 4.5l2.5 2.5l-2.5 2.5M17.5 14.5l2.5 2.5l-2.5 2.5")
+    val Paroles = icone("M4 5h16v11h-9l-4 4v-4h-3zM8 9h8M8 12.5h5")
     val Fermer = icone("M6 6l12 12M18 6l-12 12")
     val EnLecture = icone("M5 14v5M10 8v11M15 11v8M20 5v14")
 

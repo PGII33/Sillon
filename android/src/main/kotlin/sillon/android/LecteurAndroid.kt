@@ -101,7 +101,7 @@ class LecteurAndroid(private val contexte: Context) : Lecteur {
         avec {
             setMediaItems(file.map { x ->
                 MediaItem.Builder().setMediaId(x.fichier.path)
-                    .setMediaMetadata(MediaMetadata.Builder().setTitle(x.titre).setArtist(x.artiste).setAlbumTitle(x.album).build()).build()
+                    .setMediaMetadata(MediaMetadata.Builder().setTitle(x.titre).setArtist(x.artiste).setAlbumTitle(x.album).setArtworkUri(x.conseil?.image?.let(Uri::parse)).build()).build()
             }, depart, 0)
             prepare(); play()
         }
