@@ -67,6 +67,47 @@ class ConseillerTest {
         parentFile.mkdirs(); writeText("title=$titre\nartist=$artiste" + album?.let { "\nalbum=$it" }.orEmpty())
     }
     private fun fichiers() = musique.walk().filter { it.isFile }.map { it.relativeTo(musique).path }.sorted().toList()
+    private fun presence(vararg pistes: Conseil): List<File?> { catalogue.relire(); val p = Presence(catalogue.suivi.value.morceaux, musique); return pistes.map(p::de) }
+
+    @Test fun `« et » vaut « & », et les crochets ne gênent pas la recherche`() {
+        fun piste(titre: String, duree: Int) = Conseil(titre, "Bigflo & Oli", duree, album = discovery)
+        val herite = Video("h", "Héritage", "Bigflo et Oli", 243); val rap = Video("r", "C'est pas du rap...", "Bigflo et Oli", 254)
+        val videos = listOf(Video("x", "L'Héritage de Bigflo et Oli en live", "Paradox", 243), herite, rap)
+        assertEquals(herite, meilleureVideo(piste("Héritage (Bonus)", 243), videos)); assertEquals(rap, meilleureVideo(piste("C'est pas du rap...", 253), videos))
+        assertEquals("Héritage", titreAChercher("Héritage (Bonus)")); assertEquals("Titre (X Remix)", titreAChercher("Titre (X Remix)"))
+        assertEquals(piste("Héritage", 1).cle, Conseil("Héritage", "Bigflo et Oli").cle)
+    }
+
+    @Test fun `un morceau mal étiqueté est reconnu à son nom de fichier ou à son album, pas une autre version`() {
+        val nom = morceau("Bigflo & Oli/La cour des grands/BigFlo & Oli - C'est pas du rap....mp3", "Bigflo & Oli \" C'est pas du rap...\" - 08/06/2015", "C à vous")
+        morceau("Bigflo & Oli/Le trac/BigFlo & Oli - Gangsta.mp3", "Gangsta (Live From Spotify)", "Bigflo & Oli")
+        val invite = morceau("z.mp3", "Digital Love", "DJ Falcon", "Discovery")
+        val absente = Conseil("Digital Love", "Autre", 200, album = discovery.copy(titre = "Ailleurs"))
+        assertEquals(listOf(nom, null, invite, null), presence(Conseil("C'est pas du rap...", "Bigflo & Oli", album = discovery), Conseil("Gangsta", "Bigflo & Oli"), pistes[2], absente))
+    }
+
+    @Test fun `un essai s'écoute sans rien ajouter à la bibliothèque`() {
+        val video = Video("a", "Artiste - Un", "A", 200); aimees = listOf(video)
+        val c = conseiller(); c.chercher(); val un = c.suivi.value.aimeesProposees.single()
+        val m = c.essayer(un)!!
+        assertTrue(m.fichier.exists() && !m.fichier.startsWith(musique)); assertEquals(un, m.conseil); assertEquals(emptyList(), fichiers()); assertNull(c.suivi.value.essai)
+        c.essayer(un); assertEquals(1, telecharges.size, "réécouter n'attend pas")
+        surYoutube += (1..9).map { Video("v$it", "A - V$it", "A", 200) }
+        surYoutube.toList().forEach { assertNotNull(c.essayer(Conseil.de(it))) }
+        assertEquals(5, m.fichier.parentFile.listFiles()!!.count { it.isFile }, "seuls les derniers restent")
+        assertNull(c.essayer(pistes[0])); assertEquals("Introuvable sur YouTube", c.suivi.value.echecs[pistes[0].cle])
+        c.obtenir(un); assertEquals(listOf("Artiste/Un.opus"), fichiers())
+    }
+
+    @Test fun `la bibliothèque se parcourt par artiste, album et genre`() {
+        morceau("a.mp3", "Un", "Air feat. X", "Moon"); morceau("b.mp3", "Deux", "AIR", "Moon"); morceau("c.mp3", "Trois", "Bigflo et Oli").appendText("\ngenre=Rap; Pop")
+        morceau("d.mp3", "Quatre", "Bigflo & Oli", "Moon").appendText("\ngenre=pop")
+        catalogue.relire(); val tous = catalogue.suivi.value.morceaux
+        assertEquals(listOf(2, 2), tous.grouper(Classement.ARTISTE).map { it.morceaux.size })
+        assertEquals(listOf(2, 1), tous.grouper(Classement.ALBUM).map { it.morceaux.size }.sortedDescending(), "deux albums du même nom ne se mêlent pas")
+        assertEquals(mapOf("pop" to 2, "rap" to 1), tous.grouper(Classement.GENRE).associate { it.cle to it.morceaux.size })
+    }
+
     private fun Conseiller.obtenir(vararg c: Conseil) { demander(c.toList()); telecharger() }
 
     @Test fun `une vidéo aimée déjà dans la bibliothèque n'est pas proposée`() {

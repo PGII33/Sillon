@@ -1,14 +1,17 @@
 package sillon.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -95,18 +98,37 @@ private fun LazyGridScope.ranges(vue: Vue, s: SuiviConseils, choix: Choix) {
 @Composable
 private fun Telecharger(vue: Vue, c: Conseil) = BoutonIcone(Icones.Recolte, "Télécharger", MaterialTheme.colorScheme.primary) { vue.obtenir(listOf(c)) }
 
+/** Écouter sans télécharger : sur la pochette quand la ligne en a une, sinon un bouton comme les autres. */
+@Composable
+private fun Essai(vue: Vue, s: SuiviConseils, c: Conseil, surPochette: Boolean) {
+    val lecture by vue.lecteur.etat.collectAsState()
+    val prepare = s.essai == c.cle
+    val joue = lecture.joue && lecture.courant?.conseil?.cle == c.cle
+    val nom = if (prepare) "Renoncer à écouter" else if (joue) "Pause" else "Écouter"
+    Box(contentAlignment = Alignment.Center) {
+        if (surPochette) {
+            Pochette(vue, null, 48.dp, adresse = c.image)
+            // Un voile, pour que l'icône se lise sur n'importe quelle image.
+            Box(Modifier.size(32.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape))
+        }
+        val teinte = if (surPochette) Color.White else MaterialTheme.colorScheme.primary
+        if (prepare) CircularProgressIndicator(Modifier.size(24.dp), color = teinte, strokeWidth = 3.dp)
+        BoutonIcone(if (joue) Icones.Pause else Icones.Lire, nom, if (prepare) Color.Transparent else teinte) { vue.essayer(c) }
+    }
+}
+
 /** [actions] : tant que rien n'est demandé ni acquis. Toucher la ligne ouvre la vidéo, ou lance le morceau une fois là. */
 @Composable
 private fun LigneConseil(vue: Vue, s: SuiviConseils, c: Conseil, actions: @Composable RowScope.() -> Unit) {
     val acquis = s.acquis[c.cle]
     Ligne(
         c.titre, "${c.artiste}, ${duree(c.duree)}", ouvrir = acquis?.let { { vue.ecouterFichiers(listOf(it), it) } } ?: c.video?.let { { vue.voirSurYoutube(it) } },
-        debut = { Pochette(vue, null, 48.dp, adresse = c.image) }, erreur = s.echecs[c.cle], fin = { Sort(s, c, acquis, actions) },
+        debut = { if (acquis == null) Essai(vue, s, c, surPochette = true) else Pochette(vue, null, 48.dp, adresse = c.image) }, erreur = s.echecs[c.cle], fin = { Sort(s, c, acquis, actions) },
     )
 }
 
 @Composable
-private fun Sort(s: SuiviConseils, c: Conseil, acquis: File?, actions: @Composable RowScope.() -> Unit) = when {
+internal fun Sort(s: SuiviConseils, c: Conseil, acquis: File?, actions: @Composable RowScope.() -> Unit) = when {
     c.cle in s.enCours -> Box(Modifier.size(48.dp).semantics { contentDescription = "Téléchargement" }, Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp) }
     acquis != null -> Etiquette("Ajouté", Modifier.padding(end = 8.dp), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
     else -> Row(content = actions)
@@ -163,7 +185,7 @@ internal fun EcranAlbum(vue: Vue, m: PaddingValues) {
                 debut = { Box(Modifier.size(32.dp), Alignment.Center) { Discret("${p.conseil.piste ?: ""}") } }, erreur = s.echecs[p.conseil.cle],
                 fin = {
                     if (p.present != null) Icon(Icones.Fait, "Déjà dans la bibliothèque", Modifier.padding(12.dp), tint = MaterialTheme.colorScheme.outline)
-                    else Sort(s, p.conseil, fichier) { Telecharger(vue, p.conseil) }
+                    else Sort(s, p.conseil, fichier) { Essai(vue, s, p.conseil, surPochette = false); Telecharger(vue, p.conseil) }
                 },
             )
         }

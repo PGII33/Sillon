@@ -35,7 +35,7 @@ enum class Onglet(val titre: String) { Recolte("Récolte"), Conseils("Conseillé
 enum class Ecran(val titre: String) {
     Reglages("Réglages"), Playlists("Playlists à vider"), Historique("Historique des retraits"), Examen("Vérification"), Reparations("Extensions à réparer"),
     Doublons("Doublons"), Rangements("Rangement"), Retouches("Modifications faites"), Exclusions("Dossiers ignorés"),
-    Lecture("Lecture"), Album("Album"),
+    Lecture("Lecture"), Paroles("Paroles"), Album("Album"), Groupe("Morceaux"),
 }
 
 /** Listes de l'onglet Conseillés. */
@@ -53,7 +53,8 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val cons
     var examinee by mutableStateOf<File?>(null)
 
     fun aller(vers: Onglet) { pile.clear(); onglet = vers }
-    fun ouvrir(e: Ecran) { if (ecran != e) pile += e }
+    /** Un écran déjà ouvert en dessous est retrouvé, pas empilé une seconde fois. */
+    fun ouvrir(e: Ecran) { val i = pile.indexOf(e); if (i < 0) pile += e else pile.removeRange(i + 1, pile.size) }
     val peutRevenir: Boolean get() = pile.isNotEmpty() || onglet != Onglet.Recolte
     fun retour() { if (pile.isNotEmpty()) pile.removeAt(pile.lastIndex) else onglet = Onglet.Recolte }
     fun examiner(p: Proposition) { examinee = p.fichier; ouvrir(Ecran.Examen) }
@@ -178,6 +179,8 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val cons
     fun reparer(abandonnerVideo: Boolean = false) = surEtabli("Réparation") { reparer(abandonnerVideo) }
     fun chercherRangements() = surEtabli("Lecture des étiquettes") { chercherRangements() }
     fun ranger(liste: List<Rangement>) = surEtabli("Rangement") { ranger(liste) }
+    fun supprimerDoublon(fichier: File) = surEtabli("Suppression") { supprimerDoublon(fichier) }
+    fun ignorerDoublon(groupe: List<Proposition>, ignorer: Boolean) { portee.launch { aCote { etabli.ignorerDoublon(groupe, ignorer) } } }
     fun annulerRetouches(liste: List<Retouche>) = surEtabli("Annulation") { annuler(liste) }
 
     /** Morceaux déjà tranchés, dont l'écriture attend son tour. */
@@ -226,6 +229,15 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val cons
     val catalogue: Catalogue get() = conseiller.catalogue
     val lecteur: Lecteur get() = plateforme.lecteur
     var recherche by mutableStateOf("")
+    /** Façon de parcourir l'onglet Écouter. Nul : tous les morceaux. */
+    var classement by mutableStateOf<Classement?>(null)
+    /** Ce que montre [Ecran.Groupe]. */
+    var groupe by mutableStateOf<Pair<Classement, String>?>(null); private set
+    fun ouvrirGroupe(par: Classement, g: Groupe) { groupe = par to g.cle; ouvrir(Ecran.Groupe) }
+
+    private var dernieresParoles: Pair<File, Paroles?>? = null
+    suspend fun paroles(m: Morceau): Paroles? = dernieresParoles?.takeIf { it.first == m.fichier }?.second
+        ?: aCote { runCatching { etabli.paroles(m.fichier) }.getOrNull() }.also { dernieresParoles = m.fichier to it }
 
     /** Les étiquettes se lisent en fond ; une panne n'enlève que les détails, pas les morceaux. */
     fun relireCatalogue() { portee.launch { try { aCote { catalogue.relire() } } catch (e: java.io.IOException) { erreur = expliquer(e) } } }
@@ -249,6 +261,15 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val cons
     private val tourConseils = Mutex()
     fun chercherConseils(force: Boolean = false) {
         portee.launch { if (tourConseils.tryLock()) try { aCote { conseiller.chercher(force) } } catch (e: java.io.IOException) { erreur = expliquer(e) } finally { tourConseils.unlock() } }
+    }
+
+    private var essai: Job? = null
+    /** Écoute un conseil sans l'ajouter à la bibliothèque. Une seconde demande le met en pause, ou renonce s'il se prépare encore. */
+    fun essayer(c: Conseil) {
+        if (lecteur.etat.value.courant?.conseil?.cle == c.cle) return lecteur.basculer()
+        val renonce = conseiller.suivi.value.essai == c.cle
+        essai?.cancel()
+        if (!renonce) essai = portee.launch { plateforme.enFond("Préparation de l'écoute") { conseiller.essayer(c) }?.let { ecouter(listOf(it), 0) } }
     }
 
     fun obtenir(liste: List<Conseil>) {

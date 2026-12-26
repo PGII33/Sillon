@@ -12,7 +12,10 @@ enum class EtatRetouche { PREVUE, FAITE, ANNULEE }
 data class Retouche(
     val id: String, val fichier: File, val date: Instant, val champs: List<Champ>,
     val avant: String, val apres: String, val modifieAvant: Long, val etat: EtatRetouche, val vers: File = fichier,
-)
+) {
+    /** Le fichier a été effacé : [apres] est vide, et sa sauvegarde est entière. */
+    val suppression: Boolean get() = apres.isEmpty()
+}
 
 /** Raison, affichable telle quelle, de ne pas toucher un fichier. */
 open class RetoucheRefusee(message: String) : Exception(message)
@@ -43,7 +46,8 @@ class Retouches(
     init {
         // Coupure entre la sauvegarde et sa note : le fichier dit si la retouche a eu lieu.
         toutes.values.filter { it.etat == EtatRetouche.PREVUE }.forEach {
-            if (it.vers.exists() && empreinteSure(it.vers.readBytes()) == it.apres) {
+            if (it.suppression) { if (it.fichier.exists()) oublier(it) else noter(it.copy(etat = EtatRetouche.FAITE)) }
+            else if (it.vers.exists() && empreinteSure(it.vers.readBytes()) == it.apres) {
                 if (it.vers != it.fichier && it.fichier.exists() && empreinteSure(it.fichier.readBytes()) == it.avant) it.fichier.delete()
                 noter(it.copy(etat = EtatRetouche.FAITE))
                 suivre(it.fichier, it.vers, restants(it.fichier, it.champs))
@@ -116,12 +120,31 @@ class Retouches(
         return remplacer(fichier, fichier, vers)
     }
 
+    /** Efface un morceau en trop, après l'avoir mis de côté en entier. [garde] : l'exemplaire qui reste, que la récolte tiendra pour acquis à sa place. */
+    @Synchronized fun supprimer(fichier: File, garde: File): Retouche {
+        if (!fichier.exists()) throw RetoucheRefusee("${fichier.name} n'est plus là")
+        if (!garde.exists() || garde.canonicalFile == fichier.canonicalFile) throw RetoucheRefusee("${fichier.name} est le dernier exemplaire")
+        val original = fichier.readBytes()
+        val r = Retouche(nouvelId(fichier), fichier, maintenant(), emptyList(), empreinteSure(original), "", fichier.lastModified(), EtatRetouche.PREVUE)
+        sauvegardes.mkdirs()
+        val sauvegarde = File(sauvegardes, r.id)
+        java.io.FileOutputStream(sauvegarde).use { it.write(original); it.fd.sync() }
+        if (empreinteSure(sauvegarde.readBytes()) != r.avant) { sauvegarde.delete(); throw IOException("la sauvegarde de ${fichier.name} est abîmée, rien n'a été effacé") }
+        noter(r)
+        if (!fichier.delete()) { oublier(r); throw IOException("impossible d'effacer ${fichier.name}") }
+        journal.deplacer(fichier.path, garde.path)
+        effacerDossiersVides(fichier)
+        return r.copy(etat = EtatRetouche.FAITE).also(::noter)
+    }
+
+    private fun nouvelId(fichier: File) = maintenant().toEpochMilli().toString(36) + "-" + empreinteTexte("${fichier.path} ${toutes.size}".toByteArray()).take(6)
+
     /** Sauvegarde, note, écrit [contenu] dans [vers], puis seulement efface l'ancien fichier s'il a changé de nom. */
     private fun remplacer(fichier: File, contenu: File, vers: File, champs: List<Champ> = emptyList(), restants: List<Changement>? = null): Retouche {
         val original = fichier.readBytes()
         val octets = contenu.readBytes()
         val r = Retouche(
-            maintenant().toEpochMilli().toString(36) + "-" + empreinteTexte("${fichier.path} ${toutes.size}".toByteArray()).take(6), fichier, maintenant(),
+            nouvelId(fichier), fichier, maintenant(),
             champs, empreinteSure(original), empreinteSure(octets), fichier.lastModified(), EtatRetouche.PREVUE, vers,
         )
         sauvegardes.mkdirs()
@@ -146,12 +169,15 @@ class Retouches(
         journal.deplacer(ancien.path, nouveau.path)
         val paroles = File(ancien.path.removeSuffix(ancien.extension) + "lrc")
         if (paroles.exists()) paroles.renameTo(File(nouveau.path.removeSuffix(nouveau.extension) + "lrc"))
-        // Sans effet sur un dossier qui contient encore quelque chose.
-        generateSequence(ancien.parentFile) { it.parentFile }.takeWhile { it != bibliotheque.dossier && it.startsWith(bibliotheque.dossier) }.all { it.delete() }
+        effacerDossiersVides(ancien)
     }
+
+    /** Sans effet sur un dossier qui contient encore quelque chose. */
+    private fun effacerDossiersVides(ancien: File) { generateSequence(ancien.parentFile) { it.parentFile }.takeWhile { it != bibliotheque.dossier && it.startsWith(bibliotheque.dossier) }.all { it.delete() } }
 
     /** Rend le fichier exactement comme avant la retouche. */
     @Synchronized fun annuler(r: Retouche) {
+        if (r.suppression) return restaurer(r)
         val actuel = if (r.vers.exists()) r.vers.readBytes() else throw RetoucheRefusee("${r.vers.name} n'est plus là")
         if (r.vers != r.fichier && r.fichier.exists()) throw RetoucheRefusee("${r.fichier.name} existe de nouveau")
         if (empreinteSure(actuel) != r.apres) throw RetoucheRefusee("${r.vers.name} a changé depuis cette modification")
@@ -171,6 +197,15 @@ class Retouches(
             r.vers, r.fichier, if (r.champs.isEmpty()) null else emptyList(),
             cible = r.vers.extension.takeIf { r.vers != r.fichier && it != r.fichier.extension }, revoir = r.champs.isNotEmpty(),
         )
+    }
+
+    private fun restaurer(r: Retouche) {
+        if (r.fichier.exists()) throw RetoucheRefusee("${r.fichier.name} existe de nouveau")
+        val sauvegarde = File(sauvegardes, r.id)
+        if (empreinteSure(sauvegarde.readBytes()) != r.avant) throw RetoucheRefusee("La sauvegarde de ${r.fichier.name} est abîmée")
+        bibliotheque.ranger(sauvegarde, r.fichier)
+        r.fichier.setLastModified(r.modifieAvant)
+        oublier(r)
     }
 
     /** L'utilisateur a tranché : on ne lui repropose rien tant que le fichier ne change pas. */

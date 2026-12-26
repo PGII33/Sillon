@@ -153,6 +153,27 @@ class RetouchesTest {
         assertEquals(1, retouches().annulables().size); assertFalse(morceau.exists()); assertTrue(vers.exists())
     }
 
+    @Test fun `un doublon supprimé revient à l'octet près, l'autre exemplaire prend sa place dans le journal`() {
+        val garde = File(musique, "x/b.mp3").apply { parentFile.mkdirs(); writeText("autre") }
+        val double = File(musique, "y/a.mp3").apply { parentFile.mkdirs(); writeBytes(original); setLastModified(1_500_000_000_000) }
+        Journal(File(donnees, "journal.jsonl")).noter(Avancement("v", Etat.ACQUIS, double.path))
+        assertFailsWith<RetoucheRefusee> { retouches().supprimer(double, double) }
+        retouches().supprimer(double, garde)
+        assertFalse(double.parentFile.exists()); assertEquals(garde.path, Journal(File(donnees, "journal.jsonl"))["v"]!!.fichier)
+        val r = retouches().annulables().single(); assertTrue(r.suppression)
+        double.parentFile.mkdirs(); double.writeText("nouveau"); assertFailsWith<RetoucheRefusee> { retouches().annuler(r) }; double.delete()
+        retouches().annuler(r)
+        assertContentEquals(original, double.readBytes()); assertEquals(1_500_000_000_000, double.lastModified()); assertEquals(emptyList(), sauvegardes())
+    }
+
+    @Test fun `une suppression coupée est comprise au lancement suivant`() {
+        val garde = File(musique, "b.mp3").apply { writeText("autre") }
+        retouches().supprimer(morceau, garde)
+        val journal = File(donnees, "retouches.jsonl"); val prevue = journal.readLines().first() + "\n"
+        journal.writeText(prevue); assertEquals(1, retouches().annulables().size)
+        journal.writeText(prevue); morceau.writeBytes(original); assertEquals(0, retouches().annulables().size); assertTrue(morceau.exists())
+    }
+
     @Test fun `un format sans étiquettes est refusé`() {
         vraie = null
         val f = File(musique, "b.webm").apply { writeText("x") }

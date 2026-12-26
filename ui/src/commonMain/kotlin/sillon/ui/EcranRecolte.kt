@@ -185,7 +185,7 @@ private fun Preparatifs(vue: Vue, acces: Boolean) {
 
 /** La récolte attend la réponse : c'est le seul cas où Sillon interrompt. */
 @Composable
-internal fun Demande(q: Question, repondre: (Boolean, Boolean) -> Unit) {
+internal fun Demande(q: Question, repondre: (Reponse, Boolean) -> Unit) {
     var pourToutes by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = {},
@@ -207,7 +207,10 @@ internal fun Demande(q: Question, repondre: (Boolean, Boolean) -> Unit) {
                 }
             }
         },
-        confirmButton = { TextButton({ repondre(true, pourToutes) }) { Text("Télécharger") } },
-        dismissButton = { TextButton({ repondre(false, pourToutes) }) { Text("Laisser") } },
+        confirmButton = { TextButton({ repondre(Reponse.TELECHARGER, pourToutes) }) { Text("Télécharger") } },
+        dismissButton = {
+            if (q is Question.Ressemble) TextButton({ repondre(Reponse.RETIRER, pourToutes) }) { Text("Retirer de la playlist") }
+            TextButton({ repondre(Reponse.LAISSER, pourToutes) }) { Text("Laisser") }
+        },
     )
 }

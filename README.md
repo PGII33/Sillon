@@ -42,7 +42,7 @@ sillon exclure <dossier>       # ignoré par le scan
 sillon scanner                 # ne modifie aucun fichier
 sillon propositions            # avant / après
 sillon reparer                 # faux .mp3 et .webm : vraie extension
-sillon doublons                # montrés, jamais effacés
+sillon doublons                # montrés ; se suppriment ou s'ignorent dans la fenêtre
 sillon appliquer --sures       # ou --tout, ou sans option : un par un
 sillon ranger                  # Artiste/Album/01 Titre, une fois les étiquettes validées
 sillon conseils                # likes et albums à compléter, numérotés

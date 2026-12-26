@@ -23,7 +23,7 @@ _Avoid_: synchronisation, import
 _Avoid_: téléchargé, réussi
 
 **Retrait**:
-Suppression d'une **entrée** de sa **playlist source**, permise seulement quand le **morceau** est **acquis**.
+Suppression d'une **entrée** de sa **playlist source**, permise seulement quand le **morceau** est **acquis**. Un morceau que l'utilisateur reconnaît déjà dans sa **bibliothèque** est acquis.
 _Avoid_: suppression (ambigu avec celle d'un fichier)
 
 **Échec définitif**:
@@ -51,6 +51,10 @@ _Avoid_: correction, résultat
 État d'un **morceau acquis** dont les métadonnées n'ont pas été trouvées.
 _Avoid_: incomplet, en erreur
 
+**Doublon**:
+**Morceaux** au même titre, au même artiste, dans la même version et de durée proche. On peut en supprimer un, jamais le dernier, ou l'ignorer.
+_Avoid_: copie, répétition
+
 **Exclusion**:
 Partie de la **bibliothèque** pour laquelle aucune **proposition** n'est jamais faite. Ses **morceaux** s'écoutent comme les autres.
 
@@ -69,6 +73,10 @@ Musique que l'utilisateur a likée sur YouTube. Elle est seulement lue : contrai
 
 **Album entamé**:
 Album dont la **bibliothèque** contient au moins un **morceau**, mais pas tous.
+
+**Essai**:
+Écoute d'un **conseil** sans l'acquérir. Son fichier est provisoire et reste hors de la **bibliothèque**.
+_Avoid_: aperçu, extrait (il est entier)
 
 **Décision**:
 Réponse gardée à un **conseil** : ignoré, ou remis à plus tard. Elle vaut pour toutes les vidéos du même morceau et peut être annulée.

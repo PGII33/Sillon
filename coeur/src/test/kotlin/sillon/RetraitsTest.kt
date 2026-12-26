@@ -51,9 +51,9 @@ class RetraitsTest {
         }
     }
 
-    private fun recolter(sources: List<String> = listOf("P1", "P2"), retirer: Boolean = true) =
+    private fun recolter(sources: List<String> = listOf("P1", "P2"), retirer: Boolean = true, reponse: Reponse = Reponse.LAISSER) =
         Recolte(youtube, telechargeur, audio, Bibliotheque(musique), donnees, Options(attentesMs = listOf(0, 0), retirer = retirer))
-            .lancer(sources.map { PlaylistSource(it, "Titre $it") }, { false }) { _, _ -> }.retraits
+            .lancer(sources.map { PlaylistSource(it, "Titre $it") }, { reponse }) { _, _ -> }.retraits
     private fun etats() = historique(donnees).tous().associate { it.entree to it.etat }
 
     @Test fun `une entrée est retirée seulement si son morceau est acquis`() {
@@ -61,6 +61,16 @@ class RetraitsTest {
         assertEquals(BilanRetraits(1, 0, null), recolter())
         assertEquals(listOf("E-reseau", "E-bloquee", "E-tronquee", "E-disque", "E-privee", "E-longue"), restantes())
         assertEquals(mapOf("E-ok" to EtatRetrait.FAIT), etats())
+    }
+
+    @Test fun `un morceau reconnu par l'utilisateur quitte sa playlist sans être téléchargé, et peut y revenir`() {
+        entree("E1", "ok")
+        val titre = youtube.entrees("P1").single().titre
+        val mien = File(musique, "$titre.mp3").apply { writeText("le mien") }
+        assertEquals(0, recolter().faits, "laissé")
+        assertEquals(1, recolter(reponse = Reponse.RETIRER).faits)
+        assertEquals(listOf(mien), musique.walk().filter { it.isFile }.toList())
+        assertEquals(mien.path, historique(donnees).tous().single().fichier); assertEquals(emptyList(), restantes())
     }
 
     @Test fun `le fichier est en place et l'historique écrit avant le retrait`() {

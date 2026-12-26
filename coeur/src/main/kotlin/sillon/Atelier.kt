@@ -47,7 +47,7 @@ class Atelier(
 ) {
     private val etat = MutableStateFlow(Suivi())
     val suivi: StateFlow<Suivi> = etat
-    private val reponses = SynchronousQueue<Pair<Boolean, Boolean>>()
+    private val reponses = SynchronousQueue<Pair<Reponse, Boolean>>()
     private val fil = AtomicReference<Thread>()
 
     /**
@@ -65,18 +65,19 @@ class Atelier(
             val dossier = espace.bibliothequeOuverte()
             val choix = espace.reglages
             recherche = fiches()
-            var memeReponse: Boolean? = null
+            // Une réponse pour toutes ne vaut que pour le même genre de question.
+            val memesReponses = HashMap<Class<out Question>, Reponse>()
             val bilan = Recolte(
                 youtube(), outils.telechargeur, outils.audio, Bibliotheque(dossier), espace.donnees,
                 Options(mp3 = choix.mp3, lrc = choix.lrc, toutReessayer = toutReessayer), recherche,
             ).lancer(
                 espace.sources.toutes(),
                 demander = { question ->
-                    if (seule) false else memeReponse ?: run {
+                    if (seule) Reponse.LAISSER else memesReponses[question.javaClass] ?: run {
                         etat.update { it.copy(question = question) }
                         val (reponse, pourToutes) = reponses.take()
                         etat.update { it.copy(question = null) }
-                        if (pourToutes) memeReponse = reponse
+                        if (pourToutes) memesReponses[question.javaClass] = reponse
                         reponse
                     }
                 },
@@ -100,8 +101,8 @@ class Atelier(
         return !arretee
     }
 
-    /** [pourToutes] : même réponse aux questions suivantes de cette récolte. */
-    fun repondre(reponse: Boolean, pourToutes: Boolean = false) { reponses.offer(reponse to pourToutes) }
+    /** [pourToutes] : même réponse aux questions semblables de cette récolte. */
+    fun repondre(reponse: Reponse, pourToutes: Boolean = false) { reponses.offer(reponse to pourToutes) }
 
     /** Arrête la récolte. Ce qui est acquis le reste, la prochaine reprend la suite. */
     fun arreter() {
