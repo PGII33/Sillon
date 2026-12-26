@@ -1,5 +1,7 @@
 # Un essai passe par un fichier provisoire, une suppression par une sauvegarde entière
 
+> La partie sur les essais est remplacée par la décision 0010.
+
 Écouter un conseil télécharge son audio dans les données de Sillon, hors de la bibliothèque, puis le joue comme un morceau. Les cinq derniers essais sont gardés pour être réécoutés sans attendre.
 
 Supprimer un doublon met d'abord le fichier entier de côté pendant 90 jours, dans le même historique que les autres modifications. Le journal des récoltes suit l'exemplaire gardé, sinon la récolte reprendrait celui qui a été effacé.

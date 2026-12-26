@@ -263,10 +263,25 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val cons
         portee.launch { if (tourConseils.tryLock()) try { aCote { conseiller.chercher(force) } } catch (e: java.io.IOException) { erreur = expliquer(e) } finally { tourConseils.unlock() } }
     }
 
+    /** Lecture ou pause. */
+    fun basculer() { val e = lecteur.etat.value; val c = e.courant?.conseil; if (c != null && e.erreur != null) essayer(c) else lecteur.basculer() }
+
+    /** Musique cherchée par son nom, dans l'onglet Conseillés. */
+    var demande by mutableStateOf(""); private set
+    private var recherches: Job? = null
+    fun ecrireDemande(texte: String) { demande = texte; if (texte.isBlank()) { recherches?.cancel(); conseiller.oublierRecherche() } }
+    fun chercherMusique(texte: String = demande) {
+        if (texte.isBlank()) return
+        demande = texte
+        recherches?.cancel()
+        recherches = portee.launch { try { runInterruptible(Dispatchers.IO) { conseiller.chercherMusique(texte) } } catch (e: java.io.IOException) { erreur = expliquer(e) } }
+    }
+
     private var essai: Job? = null
     /** Écoute un conseil sans l'ajouter à la bibliothèque. Une seconde demande le met en pause, ou renonce s'il se prépare encore. */
     fun essayer(c: Conseil) {
-        if (lecteur.etat.value.courant?.conseil?.cle == c.cle) return lecteur.basculer()
+        // Après une panne, l'adresse a pu expirer : il en faut une autre.
+        if (lecteur.etat.value.let { it.courant?.conseil?.cle == c.cle && it.erreur == null }) return lecteur.basculer()
         val renonce = conseiller.suivi.value.essai == c.cle
         essai?.cancel()
         if (!renonce) essai = portee.launch { plateforme.enFond("Préparation de l'écoute") { conseiller.essayer(c) }?.let { ecouter(listOf(it), 0) } }

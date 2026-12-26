@@ -31,6 +31,7 @@ class ConseillerTest {
     private val outils = object : Outils {
         override val telechargeur = object : Telechargeur {
             override fun chercher(requete: String) = surYoutube
+            override fun adresse(video: String) = if (video == "privee") throw SonIndisponible("Vidéo privée") else "https://exemple/$video"
             override fun telecharger(videos: List<String>, dossier: File, mp3: Boolean, complet: Boolean, suivi: (String, Telechargement) -> Unit) = videos.forEach { id ->
                 if (bloquer) suivreProcessus(ProcessBuilder("sleep", "60").start()) {}
                 telecharges += id
@@ -57,6 +58,7 @@ class ConseillerTest {
     private var panne = false
     private val albums = object : ChercheurDAlbums {
         override fun album(artiste: String, titre: String) = if (panne) throw ServiceIndisponible("Deezer ne répond pas") else (discovery to pistes).takeIf { titre == "Discovery" }
+        override fun chercher(texte: String) = if (panne) throw ServiceIndisponible("Deezer ne répond pas") else pistes.filter { mots(texte) in mots(it.titre) }
         override fun fiche(piste: Conseil) = Fiche(piste.titre, piste.artiste, discovery.artiste, discovery.titre, discovery.annee, piste.piste)
     }
 
@@ -90,13 +92,25 @@ class ConseillerTest {
         val video = Video("a", "Artiste - Un", "A", 200); aimees = listOf(video)
         val c = conseiller(); c.chercher(); val un = c.suivi.value.aimeesProposees.single()
         val m = c.essayer(un)!!
-        assertTrue(m.fichier.exists() && !m.fichier.startsWith(musique)); assertEquals(un, m.conseil); assertEquals(emptyList(), fichiers()); assertNull(c.suivi.value.essai)
-        c.essayer(un); assertEquals(1, telecharges.size, "réécouter n'attend pas")
-        surYoutube += (1..9).map { Video("v$it", "A - V$it", "A", 200) }
-        surYoutube.toList().forEach { assertNotNull(c.essayer(Conseil.de(it))) }
-        assertEquals(5, m.fichier.parentFile.listFiles()!!.count { it.isFile }, "seuls les derniers restent")
+        assertEquals("https://exemple/a", m.adresse); assertEquals(un, m.conseil); assertNull(c.suivi.value.essai)
+        assertEquals(emptyList(), fichiers()); assertEquals(0, telecharges.size, "rien n'est enregistré")
+        val privee = Conseil.de(Video("privee", "A - B", "A", 200)); assertNull(c.essayer(privee)); assertEquals("Vidéo privée", c.suivi.value.echecs[privee.cle])
         assertNull(c.essayer(pistes[0])); assertEquals("Introuvable sur YouTube", c.suivi.value.echecs[pistes[0].cle])
         c.obtenir(un); assertEquals(listOf("Artiste/Un.opus"), fichiers())
+    }
+
+    @Test fun `une recherche par nom donne Deezer puis YouTube, sans doublon ni oubli de ce qui est déjà là`() {
+        val la = morceau("d.mp3", "Digital Love", "Daft Punk"); catalogue.relire()
+        surYoutube += listOf(Video("love", "Daft Punk - Digital Love (Official Video)", "Daft Punk", 302), Video("rmx", "Digital Love (Boris Remix)", "Boris", 400))
+        val c = conseiller(); c.chercherMusique(" digital love ")
+        val t = c.suivi.value.trouvailles!!
+        assertEquals("digital love", t.texte); assertFalse(t.enCours); assertEquals(emptyList(), t.erreurs)
+        assertEquals(listOf(PisteDAlbum(pistes[2], la)), t.morceaux); assertEquals(listOf("rmx"), t.videos.map { it.conseil.video!!.id })
+        c.obtenir(t.videos.single().conseil); assertEquals(listOf("rmx"), telecharges.toList())
+        c.chercher(); assertNotNull(c.suivi.value.trouvailles!!.videos.single().present, "une fois rangé, il est reconnu")
+        panne = true; c.chercherMusique("love")
+        assertEquals(2, c.suivi.value.trouvailles!!.videos.size, "YouTube suffit"); assertEquals(1, c.suivi.value.trouvailles!!.erreurs.size)
+        c.oublierRecherche(); assertNull(c.suivi.value.trouvailles)
     }
 
     @Test fun `la bibliothèque se parcourt par artiste, album et genre`() {

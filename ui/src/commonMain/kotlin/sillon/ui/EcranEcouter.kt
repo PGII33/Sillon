@@ -7,11 +7,15 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import sillon.*
@@ -31,10 +35,7 @@ internal fun EcranEcouter(vue: Vue, m: PaddingValues) {
         if (!s.lu) return@Grille
         if (s.morceaux.isEmpty()) return@Grille bande { Vide(Icones.Note, "Aucun morceau", "Récolte une playlist, ou choisis un autre dossier de musique dans les réglages.") }
         bande("recherche") {
-            OutlinedTextField(
-                vue.recherche, { vue.recherche = it }, Modifier.fillMaxWidth(), placeholder = { Text(when (par) { null -> "Titre, artiste ou album"; Classement.ARTISTE -> "Artiste"; Classement.ALBUM -> "Album ou artiste"; Classement.GENRE -> "Genre" }) }, singleLine = true, shape = CircleShape,
-                leadingIcon = { Icon(Icones.Scanner, null) }, trailingIcon = if (vue.recherche.isEmpty()) null else { { BoutonIcone(Icones.Fermer, "Effacer") { vue.recherche = "" } } },
-            )
+            ChampRecherche(vue.recherche, when (par) { null -> "Titre, artiste ou album"; Classement.ARTISTE -> "Artiste"; Classement.ALBUM -> "Album ou artiste"; Classement.GENRE -> "Genre" }) { vue.recherche = it }
         }
         bande("classements") {
             LazyRow(Modifier.padding(top = 8.dp).deborder(marge), contentPadding = PaddingValues(horizontal = marge), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -57,11 +58,19 @@ internal fun EcranEcouter(vue: Vue, m: PaddingValues) {
             Row(Modifier.padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Discret(morceaux(liste.size) + etiquettes, Modifier.weight(1f))
                 if (liste.isNotEmpty()) Button({ vue.ecouter(liste.shuffled(), 0) }, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) { Aleatoire() }
+                else Button({ vue.aller(Onglet.Conseils); vue.chercherMusique(vue.recherche) }) { Text("Chercher à télécharger") }
             }
         }
         itemsIndexed(liste, { _, it -> it.fichier.path }) { i, x -> LigneMorceau(vue, x, x.fichier == lecture.courant?.fichier) { vue.ecouter(liste, i) } }
     }
 }
+
+@Composable
+internal fun ChampRecherche(texte: String, invite: String, valider: (() -> Unit)? = null, ecrire: (String) -> Unit) = OutlinedTextField(
+    texte, ecrire, Modifier.fillMaxWidth(), placeholder = { Text(invite, maxLines = 1, overflow = TextOverflow.Ellipsis) }, singleLine = true, shape = CircleShape,
+    leadingIcon = { Icon(Icones.Scanner, null) }, trailingIcon = if (texte.isEmpty()) null else { { BoutonIcone(Icones.Fermer, "Effacer") { ecrire("") } } },
+    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = LocalSoftwareKeyboardController.current.let { clavier -> KeyboardActions(onSearch = { clavier?.hide(); valider?.invoke() }) },
+)
 
 private fun List<Groupe>.chercherGroupes(texte: String) = trouver(texte) { it.texte }
 
@@ -131,7 +140,10 @@ internal fun MiniLecteur(vue: Vue, modifier: Modifier) {
                     Text(x.titre, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Discret(x.artiste, lignes = 1)
                 }
-                BoutonIcone(if (e.joue) Icones.Pause else Icones.Lire, if (e.joue) "Pause" else "Lire", action = vue.lecteur::basculer)
+                Box(contentAlignment = Alignment.Center) {
+                    if (e.charge && e.joue) CircularProgressIndicator(Modifier.size(40.dp), strokeWidth = 3.dp)
+                    BoutonIcone(if (e.joue) Icones.Pause else Icones.Lire, if (e.joue) "Pause" else "Lire", action = vue::basculer)
+                }
                 if (e.joue) BoutonIcone(Icones.Suivant, "Suivant", action = vue.lecteur::suivant) else BoutonIcone(Icones.Fermer, "Fermer le lecteur", action = vue.lecteur::fermer)
             }
         }
@@ -173,7 +185,11 @@ private fun Commandes(vue: Vue, e: EtatLecteur, x: Morceau) = Column(Modifier.fi
     }
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
         BoutonIcone(Icones.Precedent, "Précédent", action = vue.lecteur::precedent)
-        FilledIconButton(vue.lecteur::basculer, Modifier.size(64.dp)) { Icon(if (e.joue) Icones.Pause else Icones.Lire, if (e.joue) "Pause" else "Lire", Modifier.size(32.dp)) }
+        Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) {
+            FilledIconButton(vue::basculer, Modifier.size(64.dp)) { Icon(if (e.joue) Icones.Pause else Icones.Lire, if (e.joue) "Pause" else "Lire", Modifier.size(32.dp)) }
+            // Autour du bouton : on peut toujours mettre en pause.
+            if (e.charge && e.joue) CircularProgressIndicator(Modifier.size(76.dp), strokeWidth = 3.dp)
+        }
         BoutonIcone(Icones.Suivant, "Suivant", action = vue.lecteur::suivant)
     }
     val paroles by produceState<Paroles?>(null, x.fichier) { value = null; value = vue.paroles(x) }

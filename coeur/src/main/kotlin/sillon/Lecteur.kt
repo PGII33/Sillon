@@ -7,6 +7,8 @@ data class EtatLecteur(
     val file: List<Morceau> = emptyList(), val index: Int = 0, val joue: Boolean = false, val position: Long = 0, val duree: Long = 0,
     /** Pourquoi le dernier morceau n'a pas pu être lu. */
     val erreur: String? = null,
+    /** Le son arrive du réseau, et il en manque pour jouer. */
+    val charge: Boolean = false,
 ) {
     val courant: Morceau? get() = file.getOrNull(index)
 }

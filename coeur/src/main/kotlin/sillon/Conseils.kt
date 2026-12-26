@@ -120,6 +120,8 @@ internal fun meilleureVideo(c: Conseil, videos: List<Video>): Video? {
 interface ChercheurDAlbums {
     /** L'album et ses pistes. Null s'il est inconnu, ou si ce n'est qu'un single ou une compilation. */
     fun album(artiste: String, titre: String): Pair<AlbumConnu, List<Conseil>>?
-    /** Métadonnées complètes d'une piste rendue par [album]. */
+    /** Des morceaux par nom, les plus pertinents d'abord. Leur album n'a ni année, ni genre. */
+    fun chercher(texte: String): List<Conseil> = emptyList()
+    /** Métadonnées complètes d'une piste rendue par [album] ou [chercher]. */
     fun fiche(piste: Conseil): Fiche
 }

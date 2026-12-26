@@ -230,10 +230,32 @@ class Metadonnees(
         }
     }
 
+    override fun chercher(texte: String): List<Conseil> =
+        deezer.json("${adresses.deezer}/search?" + encoder(mapOf("q" to texte, "limit" to "15")))?.liste("data").orEmpty().mapNotNull { t ->
+            val artiste = t.objet("artist")?.texte("name") ?: return@mapNotNull null
+            val a = t.objet("album") ?: return@mapNotNull null
+            Conseil(
+                t.texte("title") ?: return@mapNotNull null, artiste, t.texte("duration")?.toIntOrNull() ?: 0,
+                album = AlbumConnu(a.texte("id") ?: return@mapNotNull null, a.texte("title").orEmpty(), artiste, vignette = a.texte("cover_medium"), pochette = a.texte("cover_xl")),
+            )
+        }
+
+    /** Une recherche ne dit ni l'année, ni le genre, ni le numéro de piste, ni l'artiste de l'album. */
+    private fun completer(c: Conseil): Conseil {
+        val album = c.album!!
+        val details = deezer.json("${adresses.deezer}/album/${album.id}") ?: return c
+        val piste = deezer.json("${adresses.deezer}/album/${album.id}/tracks?limit=200")?.liste("data").orEmpty().find { it.texte("title") == c.titre && it.texte("duration") == "${c.duree}" }
+        return c.copy(
+            piste = piste?.texte("track_position")?.toIntOrNull(),
+            album = album.copy(artiste = details.objet("artist")?.texte("name") ?: album.artiste, annee = details.texte("release_date")?.take(4)?.toIntOrNull()?.takeIf { it > 0 }, genre = genre(details)),
+        )
+    }
+
     override fun fiche(piste: Conseil): Fiche {
-        val album = piste.album!!
         val sansPlus = AtomicBoolean()
-        val base = Fiche(piste.titre, piste.artiste, album.artiste, album.titre, album.annee, piste.piste, album.genre)
+        val complete = if (piste.piste != null) piste else essayer(sansPlus) { completer(piste) } ?: piste
+        val album = complete.album!!
+        val base = Fiche(piste.titre, piste.artiste, album.artiste, album.titre, album.annee, complete.piste, album.genre)
         return base.copy(pochette = album.pochette?.let { essayer(sansPlus) { deezer.image(it) } }, paroles = essayer(sansPlus) { paroles(base, piste.duree) })
     }
 
