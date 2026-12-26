@@ -75,7 +75,7 @@ Musique que l'utilisateur a likée sur YouTube. Elle est seulement lue : contrai
 Album dont la **bibliothèque** contient au moins un **morceau**, mais pas tous.
 
 **Essai**:
-Écoute d'un **conseil** sans l'acquérir. Son fichier est provisoire et reste hors de la **bibliothèque**.
+Écoute d'un **conseil** sans l'acquérir. Le son se lit en continu depuis YouTube, rien n'est enregistré.
 _Avoid_: aperçu, extrait (il est entier)
 
 **Décision**:

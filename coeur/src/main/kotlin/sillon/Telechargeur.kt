@@ -7,6 +7,7 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.util.Base64
 import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -19,6 +20,9 @@ sealed interface Telechargement {
     data class Rate(val raison: String, val definitif: Boolean) : Telechargement
 }
 
+/** Le son d'une vidéo ne peut pas être lu. Le message le dit tel quel à l'utilisateur. */
+class SonIndisponible(message: String) : Exception(message)
+
 /** Ce que le cœur attend de yt-dlp. */
 interface Telechargeur {
     /**
@@ -29,6 +33,8 @@ interface Telechargeur {
     fun telecharger(videos: List<String>, dossier: File, mp3: Boolean, complet: Boolean, suivi: (String, Telechargement) -> Unit)
     /** Cherche des vidéos sur YouTube, sans connexion ni quota. Les plus pertinentes d'abord. */
     fun chercher(requete: String): List<Video> = emptyList()
+    /** Adresse où lire le son d'une vidéo sans l'enregistrer, valable quelques heures. */
+    fun adresse(video: String): String = throw SonIndisponible("L'écoute sans téléchargement n'est pas possible ici")
 }
 
 /** Programme externe : sa commande et son environnement propre (Android fournit ses programmes hors du chemin habituel). */
@@ -74,12 +80,42 @@ class YtDlp(private val programme: Programme = Programme("yt-dlp")) : Telecharge
         return trouvees
     }
 
+    private val adresses = ConcurrentHashMap<String, String>()
+
+    override fun adresse(video: String): String {
+        adresses[video]?.takeIf(::repond)?.let { return it }
+        var echec = Telechargement.Rate("YouTube n'a rien envoyé", definitif = false)
+        // Une nouvelle adresse est souvent bonne ; la méthode complète, lente, vient en dernier.
+        for (complet in listOf(false, false, false, true)) {
+            if (echec.definitif && !complet) continue
+            var trouvee: String? = null
+            suivreProcessus(programme.lancer(optionsAdresse(complet) + "https://www.youtube.com/watch?v=$video")) { ligne ->
+                if (ligne.startsWith("SILLON\t")) trouvee = ligne.substringAfter('\t') else if (ligne.startsWith("ERROR:")) echec = lireErreur(ligne).second
+            }
+            trouvee?.takeIf(::repond)?.let { adresses[video] = it; return it }
+        }
+        throw SonIndisponible(echec.raison)
+    }
+
+    /** Environ une adresse sur cinq ne donne que le début du son et refuse tout le reste : c'est la fin qu'il faut demander. */
+    private fun repond(adresse: String): Boolean {
+        val fin = TAILLE.find(adresse)?.groupValues?.get(1)?.toLong()?.let { it - 1 } ?: 0
+        return try { http(adresse, entetes = mapOf("Range" to "bytes=$fin-$fin"), delaiMs = 10_000).code in 200..299 } catch (_: IOException) { false }
+    }
+
     companion object {
+        // Accès sans calcul JavaScript : même fichier, bien plus vite (voir l'issue #3).
+        private val RAPIDE = listOf("--extractor-args", "youtube:player_client=visionos")
+
+        private val TAILLE = Regex("""[?&]clen=(\d+)""")
+
+        private fun optionsAdresse(complet: Boolean) =
+            listOf("--ignore-config", "--no-playlist", "--no-warnings", "--socket-timeout", "20", "-f", "bestaudio[protocol=https]/bestaudio", "--print", "SILLON\t%(url)s") + if (complet) emptyList() else RAPIDE
+
         fun options(dossier: File, mp3: Boolean, complet: Boolean) = buildList {
             addAll(listOf("--ignore-config", "--no-playlist", "--ignore-errors", "--no-warnings", "--no-progress"))
             addAll(listOf("--socket-timeout", "20", "--retries", "3", "--force-overwrites"))
-            // Accès sans calcul JavaScript : même fichier, bien plus vite (voir l'issue #3).
-            if (!complet) addAll(listOf("--extractor-args", "youtube:player_client=visionos"))
+            if (!complet) addAll(RAPIDE)
             addAll(listOf("-f", "bestaudio", "-x"))
             if (mp3) addAll(listOf("--audio-format", "mp3", "--audio-quality", "0"))
             addAll(listOf("-o", "${dossier.path.replace("%", "%%")}/%(id)s.%(ext)s"))
@@ -96,6 +132,7 @@ class YtDlp(private val programme: Programme = Programme("yt-dlp")) : Telecharge
         fun lireErreur(ligne: String): Pair<String?, Telechargement.Rate> {
             val trouve = LIGNE.find(ligne)
             val message = (trouve?.groupValues?.get(2) ?: ligne.removePrefix("ERROR:")).substringBefore(" (caused by").trim()
+                .let { if ("not a bot" in it) "YouTube refuse pour l'instant, il croit à un robot. Réessaie plus tard" else it }
             return trouve?.groupValues?.get(1) to Telechargement.Rate(message, DEFINITIF.containsMatchIn(message))
         }
     }

@@ -53,6 +53,7 @@ class EcransTest {
     private val outils = object : Outils {
         override val telechargeur = object : Telechargeur {
             override fun telecharger(videos: List<String>, dossier: File, mp3: Boolean, complet: Boolean, suivi: (String, Telechargement) -> Unit) = error("inutile ici")
+            override fun chercher(requete: String) = listOf(Video("y1", "Genesis (Concert à la Cigale)", "Justice", 251), Video("y2", "Genesis reprise au piano", "Un pianiste", 198))
         }
         override val audio = object : OutilsAudio {
             override fun ecouter(fichier: File) = error("inutile ici")
@@ -84,11 +85,12 @@ class EcransTest {
             val album = AlbumConnu(titre, titre, artiste, 2001)
             return album to pistes.mapIndexed { i, t -> Conseil(t, artiste, 200 + i * 7, album = album, piste = i + 1) }
         }
+        override fun chercher(texte: String) = listOf("Justice" to 235, "Phil Collins" to 201, "Grimes" to 255).map { (a, d) -> Conseil("Genesis", a, d, album = AlbumConnu(a, "Album", a)) }
         override fun fiche(piste: Conseil) = error("inutile ici")
     }
     private class FauxLecteur : Lecteur {
         override val etat = kotlinx.coroutines.flow.MutableStateFlow(EtatLecteur())
-        override fun jouer(file: List<Morceau>, depart: Int) { etat.value = EtatLecteur(file, depart, true, 71_000, 212_000) }
+        override fun jouer(file: List<Morceau>, depart: Int) { etat.value = EtatLecteur(file, depart, true, 71_000, 212_000, charge = file[depart].adresse != null) }
         override fun basculer() { etat.value = etat.value.let { it.copy(joue = !it.joue) } }
         override fun suivant() {}
         override fun precedent() {}
@@ -185,8 +187,10 @@ class EcransTest {
                 surInterface { vue.classement = null; vue.ouvrir(Ecran.Lecture) }; capturer("lecture")
                 surInterface { vue.ouvrir(Ecran.Paroles) }; capturer("paroles")
                 val essaye = s.value.aimees!!.first()
-                surInterface { vue.ecouter(listOf(Morceau(File(donnees, "essais/x"), essaye.titre, essaye.artiste, duree = 265, conseil = essaye)), 0); vue.ouvrir(Ecran.Lecture) }; capturer("essai")
+                surInterface { vue.ecouter(listOf(Morceau(File(donnees, "essais/x"), essaye.titre, essaye.artiste, duree = 265, conseil = essaye, adresse = "https://exemple")), 0); vue.ouvrir(Ecran.Lecture) }; capturer("essai")
                 surInterface { vue.aller(Onglet.Conseils); vue.rayon = Rayon.Aimees }; capturer("conseils-essai")
+                surInterface { vue.chercherMusique("genesis") }; capturer("conseils-recherche")
+                assertEquals(listOf(true, false, false), s.value.trouvailles!!.morceaux.map { it.present != null }); surInterface { vue.ecrireDemande("") }
                 surInterface { s.value.decisions.values.forEach { vue.decider(it.conseil, null) } }
                 surInterface { vue.aller(Onglet.Verifier) }; capturer("verifier")
                 surInterface { vue.examiner(vue.aVerifier(vue.etabli.suivi.value).first()) }; capturer("examen")

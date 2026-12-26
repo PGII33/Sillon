@@ -191,6 +191,22 @@ class MetadonneesTest {
         assertNotNull(Bibliotheque(racine).ressemblance(TitreArtiste("La quete", "Orelsan")))
     }
 
+    @Test fun `une recherche par nom donne des morceaux, complétés au moment de les ranger`() {
+        FauxServeur { chemin, _, _ ->
+            when (chemin) {
+                "/search" -> 200 to """{"data":[{"title":"Shonen","duration":154,"artist":{"name":"Invité"},"album":{"id":4,"title":"Civilisation","cover_medium":"m","cover_xl":"xl"}},{"title":"Sans album"}]}"""
+                "/album/4" -> 200 to """{"release_date":"2021-11-19","artist":{"name":"Orelsan"},"genres":{"data":[{"name":"Rap"}]}}"""
+                "/album/4/tracks" -> 200 to """{"data":[{"title":"Autre","duration":154,"track_position":1},{"title":"Shonen","duration":154,"track_position":2}]}"""
+                else -> 404 to "{}"
+            }
+        }.use {
+            val m = Metadonnees(File(racine, "cache"), null, Adresses(deezer = it.url, paroles = it.url), accelerer = true)
+            val trouve = m.chercher("shonen").single()
+            assertEquals(Conseil("Shonen", "Invité", 154, album = AlbumConnu("4", "Civilisation", "Invité", vignette = "m", pochette = "xl")), trouve)
+            assertEquals(Fiche("Shonen", "Invité", "Orelsan", "Civilisation", 2021, 2, "Rap"), m.fiche(trouve))
+        }
+    }
+
     @Test fun `un album donne ses pistes, sans single ni compilation`() {
         FauxServeur { chemin, _, _ ->
             fun a(id: Int, titre: String, type: String, artiste: String = "Orelsan") = """{"id":$id,"title":"$titre","record_type":"$type","artist":{"name":"$artiste"},"cover_medium":"m","cover_xl":"xl"}"""

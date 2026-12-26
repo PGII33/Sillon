@@ -5,7 +5,6 @@ import kotlinx.coroutines.flow.update
 import sillon.EtatLecteur
 import sillon.Lecteur
 import sillon.Morceau
-import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import javax.sound.sampled.AudioFormat
@@ -37,16 +36,20 @@ private class SortieSysteme : SortieSon {
 /** Son décodé d'un morceau, à partir d'un instant. */
 internal class Decodage(val son: InputStream, private val arreter: () -> Unit) : AutoCloseable { override fun close() = arreter() }
 
-private fun decoder(fichier: File, depart: Long): Decodage {
+/** Une coupure ne doit pas passer pour la fin du morceau. */
+private val RESEAU = listOf("-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "5xx", "-reconnect_delay_max", "4", "-rw_timeout", "15000000")
+
+private fun decoder(morceau: Morceau, depart: Long): Decodage {
     val processus = ProcessBuilder(
-        "ffmpeg", "-nostdin", "-v", "quiet", "-ss", "${depart}ms", "-i", fichier.path, "-map", "0:a:0", "-ac", "2", "-ar", "$FREQUENCE", "-f", "s16le", "pipe:1",
+        listOf("ffmpeg", "-nostdin", "-v", "quiet") + (if (morceau.adresse != null) RESEAU else emptyList()) +
+            listOf("-ss", "${depart}ms", "-i", morceau.adresse ?: morceau.fichier.path, "-map", "0:a:0", "-ac", "2", "-ar", "$FREQUENCE", "-f", "s16le", "pipe:1"),
     ).redirectError(ProcessBuilder.Redirect.DISCARD).start()
     return Decodage(processus.inputStream) { processus.destroy() }
 }
 
 /** Lecture sur PC : ffmpeg décode, Java joue. Un fil par morceau ; celui qui n'est plus d'actualité s'arrête de lui-même. */
 internal class LecteurPc(
-    private val ouvrir: () -> SortieSon = ::SortieSysteme, private val decoder: (File, Long) -> Decodage = ::decoder,
+    private val ouvrir: () -> SortieSon = ::SortieSysteme, private val decoder: (Morceau, Long) -> Decodage = ::decoder,
 ) : Lecteur {
     override val etat = MutableStateFlow(EtatLecteur())
     private val verrou = Object()
@@ -59,7 +62,7 @@ internal class LecteurPc(
 
         /** Rend la main quand le morceau est fini, ou null s'il a été remplacé. */
         fun jouer(): Boolean? {
-            val d = decoder(morceau.fichier, depart)
+            val d = decoder(morceau, depart)
             val s = try { ouvrir() } catch (e: Exception) { d.close(); throw e }
             synchronized(verrou) { decodage = d; sortie = s; if (!valable) return null.also { fermer() }; if (!etat.value.joue) s.pause(true) }
             val tampon = ByteArray(40 * OCTETS_PAR_MS)
@@ -68,6 +71,7 @@ internal class LecteurPc(
             while (true) {
                 val lus = try { d.son.readNBytes(tampon, 0, tampon.size) } catch (e: IOException) { if (valable) throw e else return null }
                 if (lus == 0) break
+                if (joues == 0L) synchronized(verrou) { if (valable) etat.update { it.copy(charge = false) } }
                 var ecrits = 0
                 while (ecrits < lus) {
                     synchronized(verrou) { while (valable && !etat.value.joue) verrou.wait(); if (!valable) return null }
@@ -77,7 +81,8 @@ internal class LecteurPc(
                 val position = depart + joues / OCTETS_PAR_MS
                 if (position / 250 != vue) { vue = position / 250; synchronized(verrou) { if (valable) etat.update { it.copy(position = position) } } }
             }
-            if (joues == 0L && depart == 0L) return false
+            // Un saut tout près de la fin peut ne rien donner.
+            if (joues == 0L && (depart == 0L || morceau.adresse != null && depart < etat.value.duree - 5_000)) return false
             s.finir()
             return true
         }
@@ -88,7 +93,7 @@ internal class LecteurPc(
     private fun lancer(index: Int, depart: Long = 0, joue: Boolean = true): Unit = synchronized(verrou) {
         actuel?.fermer()
         val morceau = etat.value.file.getOrNull(index) ?: return
-        etat.update { it.copy(index = index, joue = joue, position = depart, duree = morceau.duree * 1000L) }
+        etat.update { it.copy(index = index, joue = joue, position = depart, duree = morceau.duree * 1000L, charge = morceau.adresse != null) }
         val tour = Tour(morceau, depart)
         actuel = tour
         verrou.notifyAll()
@@ -99,7 +104,7 @@ internal class LecteurPc(
             catch (_: LineUnavailableException) { SANS_SON } catch (_: IllegalArgumentException) { SANS_SON }
             synchronized(verrou) {
                 if (!tour.valable) return@thread
-                etat.update { it.copy(erreur = erreur) }
+                etat.update { it.copy(erreur = erreur, charge = false) }
                 // Sans sortie audio, les suivants échoueraient aussi.
                 if (erreur != SANS_SON && index < etat.value.file.lastIndex) lancer(index + 1)
                 else { tour.fermer(); actuel = null; etat.update { it.copy(joue = false, position = 0) } }

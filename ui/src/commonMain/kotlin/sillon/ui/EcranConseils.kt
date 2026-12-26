@@ -27,8 +27,10 @@ internal fun EcranConseils(vue: Vue, m: PaddingValues) {
         Rayon.PlusTard to s.ranges(Choix.PLUS_TARD).size, Rayon.Ignores to s.ranges(Choix.IGNORE).size,
     )
     Grille(m) {
+        bande("recherche") { ChampRecherche(vue.demande, "Une musique à télécharger", { vue.chercherMusique() }, vue::ecrireDemande) }
+        s.trouvailles?.let { t -> avis(s); return@Grille trouvailles(vue, s, t) }
         bande("rayons") {
-            LazyRow(Modifier.deborder(marge), contentPadding = PaddingValues(horizontal = marge), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(Modifier.padding(top = 8.dp).deborder(marge), contentPadding = PaddingValues(horizontal = marge), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(Rayon.entries) { r ->
                     val n = nombres.getValue(r)
                     FilterChip(r == vue.rayon, { vue.rayon = r }, { Text(if (n > 0) "${r.titre} ($n)" else r.titre) })
@@ -45,6 +47,17 @@ internal fun EcranConseils(vue: Vue, m: PaddingValues) {
     }
 }
 
+private fun LazyGridScope.trouvailles(vue: Vue, s: SuiviConseils, t: Trouvailles) {
+    fun lignes(liste: List<PisteDAlbum>) = items(liste, { it.conseil.cle }) { p -> LigneConseil(vue, s, p.conseil, p.present) { Telecharger(vue, p.conseil) } }
+    bande("air") { Spacer(Modifier.height(8.dp)) }
+    lignes(t.morceaux)
+    if (t.videos.isNotEmpty()) bande("youtube") { Titre("Sur YouTube") }
+    lignes(t.videos)
+    patience(t.enCours, if (t.morceaux.isEmpty()) "Recherche de « ${t.texte} »" else "Recherche sur YouTube")
+    t.erreurs.forEach(::panne)
+    if (!t.enCours && t.erreurs.isEmpty() && t.morceaux.isEmpty() && t.videos.isEmpty()) bande("vide") { Vide(Icones.Scanner, "Rien trouvé", "Essaie avec le titre et l'artiste.") }
+}
+
 private fun LazyGridScope.patience(oui: Boolean, quoi: String) {
     if (oui) bande("patience") { Column(Modifier.padding(vertical = 12.dp)) { Discret(quoi, Modifier.padding(bottom = 8.dp)); LinearProgressIndicator(Modifier.fillMaxWidth()) } }
 }
@@ -52,7 +65,7 @@ private fun LazyGridScope.avis(s: SuiviConseils) {
     if (s.avis.isNotEmpty()) bande("avis") { Column(Modifier.padding(vertical = 8.dp)) { s.avis.forEach { Discret("$it.") } } }
 }
 private fun LazyGridScope.panne(erreur: String?) {
-    erreur?.let { bande("panne") { Text("$it.", Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) } }
+    erreur?.let { bande("panne $it") { Text("$it.", Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) } }
 }
 
 private fun LazyGridScope.aimees(vue: Vue, s: SuiviConseils) {
@@ -117,15 +130,18 @@ private fun Essai(vue: Vue, s: SuiviConseils, c: Conseil, surPochette: Boolean) 
     }
 }
 
-/** [actions] : tant que rien n'est demandé ni acquis. Toucher la ligne ouvre la vidéo, ou lance le morceau une fois là. */
+/** [present] : déjà dans la bibliothèque. [actions] : tant que rien n'est demandé ni acquis. Toucher la ligne ouvre la vidéo, ou lance le morceau une fois là. */
 @Composable
-private fun LigneConseil(vue: Vue, s: SuiviConseils, c: Conseil, actions: @Composable RowScope.() -> Unit) {
-    val acquis = s.acquis[c.cle]
+private fun LigneConseil(vue: Vue, s: SuiviConseils, c: Conseil, present: File? = null, actions: @Composable RowScope.() -> Unit) {
+    val acquis = present ?: s.acquis[c.cle]
     Ligne(
         c.titre, "${c.artiste}, ${duree(c.duree)}", ouvrir = acquis?.let { { vue.ecouterFichiers(listOf(it), it) } } ?: c.video?.let { { vue.voirSurYoutube(it) } },
-        debut = { if (acquis == null) Essai(vue, s, c, surPochette = true) else Pochette(vue, null, 48.dp, adresse = c.image) }, erreur = s.echecs[c.cle], fin = { Sort(s, c, acquis, actions) },
+        debut = { if (acquis == null) Essai(vue, s, c, surPochette = true) else Pochette(vue, null, 48.dp, adresse = c.image) }, erreur = s.echecs[c.cle], fin = { if (present != null) DejaLa() else Sort(s, c, acquis, actions) },
     )
 }
+
+@Composable
+private fun DejaLa() = Icon(Icones.Fait, "Déjà dans la bibliothèque", Modifier.padding(12.dp), tint = MaterialTheme.colorScheme.outline)
 
 @Composable
 internal fun Sort(s: SuiviConseils, c: Conseil, acquis: File?, actions: @Composable RowScope.() -> Unit) = when {
@@ -184,7 +200,7 @@ internal fun EcranAlbum(vue: Vue, m: PaddingValues) {
                 p.conseil.titre, duree(p.conseil.duree), ouvrir = fichier?.let { { vue.ecouterFichiers(presents, it) } },
                 debut = { Box(Modifier.size(32.dp), Alignment.Center) { Discret("${p.conseil.piste ?: ""}") } }, erreur = s.echecs[p.conseil.cle],
                 fin = {
-                    if (p.present != null) Icon(Icones.Fait, "Déjà dans la bibliothèque", Modifier.padding(12.dp), tint = MaterialTheme.colorScheme.outline)
+                    if (p.present != null) DejaLa()
                     else Sort(s, p.conseil, fichier) { Essai(vue, s, p.conseil, surPochette = false); Telecharger(vue, p.conseil) }
                 },
             )

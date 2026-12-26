@@ -12,8 +12,10 @@ import java.util.concurrent.TimeUnit
 data class Morceau(
     val fichier: File, val titre: String, val artiste: String, val album: String? = null, val artisteAlbum: String? = null,
     val piste: Int? = null, val duree: Int = 0, val video: String? = null, val genre: String? = null,
-    /** Écouté pour l'essayer : [fichier] est provisoire, hors de la bibliothèque. */
+    /** Écouté pour l'essayer, sans être dans la bibliothèque. */
     val conseil: Conseil? = null,
+    /** Où lire le son en continu. [fichier] n'existe alors pas : il ne sert qu'à distinguer les morceaux. */
+    val adresse: String? = null,
 ) {
     internal val ordre: String by lazy { listOf(mots(artisteAlbum ?: artiste), mots(album.orEmpty()), "%03d".format(piste ?: 999), mots(titre)).joinToString("\u0001") }
     /** Ce que la recherche parcourt. */
