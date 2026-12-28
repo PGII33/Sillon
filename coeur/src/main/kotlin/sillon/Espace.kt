@@ -4,8 +4,9 @@ import kotlinx.serialization.json.*
 import java.io.File
 import java.io.IOException
 
-/** Choix gardés d'une récolte à l'autre. [quotidienne] n'a d'effet que sur Android. */
-data class Reglages(val mp3: Boolean = false, val lrc: Boolean = false, val quotidienne: Boolean = false)
+/** Choix gardés d'une récolte à l'autre. [quotidienne] n'a d'effet que sur Android. [majSeule] : Sillon se met à jour sans qu'on le demande. */
+data class Reglages(val mp3: Boolean = false, val lrc: Boolean = false, val quotidienne: Boolean = false, val majSeule: Boolean = true, val theme: ThemeVoulu = ThemeVoulu.SYSTEME)
+enum class ThemeVoulu(val nom: String) { SYSTEME("Système"), CLAIR("Clair"), SOMBRE("Sombre") }
 
 /**
  * Tout ce que Sillon garde sur un appareil. [config] : choix et secrets ; [donnees] : journal, historique, cache.
@@ -117,10 +118,10 @@ class Espace(private val config: File, val donnees: File, private val parDefaut:
         get() {
             val json = runCatching { Json.parseToJsonElement(fichierReglages.readText()).jsonObject }.getOrNull() ?: return Reglages()
             fun vrai(cle: String) = json.texte(cle) == "true"
-            return Reglages(vrai("mp3"), vrai("lrc"), vrai("quotidienne"))
+            return Reglages(vrai("mp3"), vrai("lrc"), vrai("quotidienne"), json.texte("majSeule") != "false", ThemeVoulu.entries.find { it.name == json.texte("theme") } ?: ThemeVoulu.SYSTEME)
         }
         set(r) {
             config.mkdirs()
-            fichierReglages.writeText(buildJsonObject { put("mp3", r.mp3); put("lrc", r.lrc); put("quotidienne", r.quotidienne) }.toString())
+            fichierReglages.writeText(buildJsonObject { put("mp3", r.mp3); put("lrc", r.lrc); put("quotidienne", r.quotidienne); put("majSeule", r.majSeule); put("theme", r.theme.name) }.toString())
         }
 }

@@ -14,6 +14,7 @@ import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.restrictTo
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.options.versionOption
 import com.github.ajalt.clikt.core.terminal
 import com.github.ajalt.mordant.terminal.YesNoPrompt
 import com.github.ajalt.mordant.terminal.prompt
@@ -53,6 +54,7 @@ private abstract class Commande(nom: String, private val aide: String) : CliktCo
 }
 
 private class Sillon : CliktCommand("sillon") {
+    init { versionOption("${Version.ACTUELLE}", names = setOf("--version")) }
     override fun help(context: Context) = "Récolte des playlists YouTube et complète les métadonnées d'une bibliothèque musicale."
     override fun run() = Unit
 }
@@ -387,13 +389,26 @@ private class Conseils : Commande("conseils", "Suggère des morceaux absents : t
         fun titre(nom: String, n: Int) { if (n > 0) echo("\n$nom ($n)") }
         titre("Likés", s.aimeesProposees.size); s.aimeesProposees.forEach { ligne(it) }
         titre("Albums à compléter", s.albumsProposes.size)
-        s.albumsProposes.forEach { a -> ligne(a.conseil); a.manquantes.forEach { ligne(it, "    ") } }
+        s.albumsProposes.trier(TriDAlbums.COMPLETS).forEach { a -> ligne(a.conseil); a.manquantes.forEach { ligne(it, "    ") } }
         s.ranges(Choix.PLUS_TARD).let { l -> titre("Plus tard", l.size); l.forEach { ligne(it) } }
         s.ranges(Choix.IGNORE).let { l -> titre("Ignorés", l.size); l.forEach { ligne(it) } }
     }
 }
 
 private val JOUR = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(ZoneId.systemDefault())
+
+private class Maj : Commande("maj", "Met Sillon à jour depuis GitHub, sans toucher à la configuration du système.") {
+    val revenir by option("--revenir", help = "Reprendre la version installée par le système").flag()
+    override fun executer() {
+        val source = VersionsNix.duPaquet(espace.donnees) ?: arreter("Seul le paquet Nix se met à jour.")
+        if (revenir) return echo(if (source.revenir()) "La version du système servira au prochain lancement." else "C'est déjà la version du système.")
+        val m = MisesAJour(source)
+        m.chercher(seule = false)
+        val s = m.suivi.value
+        s.erreur?.let { arreter("$it.") }
+        echo(if (s.nouvelle == null) "Sillon ${m.actuelle} est à jour." else "Sillon ${s.nouvelle} servira au prochain lancement.")
+    }
+}
 
 private class Interface : CliktCommand("interface") {
     override fun help(context: Context) = "Ouvre la fenêtre."
@@ -402,4 +417,4 @@ private class Interface : CliktCommand("interface") {
     }
 }
 
-fun main(args: Array<String>) = Sillon().subcommands(Connexion(), RelierAcoustId(), Playlists(), Activer(), Desactiver(), ChoisirBibliotheque(), Recolter(), AfficherHistorique(), Restaurer(), Exclure(), Scanner(), AfficherPropositions(), Appliquer(), Reparer(), Ranger(), Doublons(), Annuler(), Conseils(), AfficherEtat(), Interface()).main(args)
+fun main(args: Array<String>) = Sillon().subcommands(Connexion(), RelierAcoustId(), Playlists(), Activer(), Desactiver(), ChoisirBibliotheque(), Recolter(), AfficherHistorique(), Restaurer(), Exclure(), Scanner(), AfficherPropositions(), Appliquer(), Reparer(), Ranger(), Doublons(), Annuler(), Conseils(), AfficherEtat(), Maj(), Interface()).main(args)

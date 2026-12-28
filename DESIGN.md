@@ -135,8 +135,12 @@ Une palette retenue : l'interface reste neutre pour laisser parler les pochettes
 ## Layout
 
 - Sous 600dp : barre de navigation en bas, marges de 16dp, une colonne.
-- À partir de 600dp : barre latérale, marges de 24dp, listes de morceaux en colonnes d'au moins 328dp (1160dp au plus). Réglages et listes d'actions restent sur une colonne de 760dp, alignée à gauche.
-- Les rangées de pochettes défilent jusqu'aux bords de l'écran.
+- À partir de 600dp : barre latérale à icônes, marges de 24dp, murs de pochettes de 156dp au moins, commandes de lecture en bas sur toute la largeur.
+- À partir de 760dp de contenu : morceaux en tableau (titre, artiste, album, durée), champ de recherche et choix sur la même ligne, lecture en deux volets.
+- À partir de 1100dp : menu latéral avec ses noms.
+- Le contenu ne dépasse pas 1280dp et reste centré ; titre, listes et pochettes partagent les mêmes bords (`Format.marge`). Réglages et listes d'actions gardent une colonne de 760dp, alignée à gauche.
+- Tout se fait à la souris sans défilement horizontal, et une barre de défilement se tient au bord.
+- Sur téléphone, les rangées de pochettes défilent jusqu'aux bords de l'écran.
 - Ce qui tourne s'affiche juste au-dessus de la navigation, visible depuis tous les écrans.
 
 ## Elevation & Depth
@@ -151,10 +155,12 @@ Coins doux et constants : 6dp pour les petites pochettes et les étiquettes, 12d
 
 - **Bloc de tête :** un constat, un détail, puis au plus un bouton principal et un secondaire. En rouge voilé s'il manque quelque chose pour continuer.
 - **Ligne :** pochette de 48dp ou icône, titre, détail, puis une étiquette ou une action. 64dp de haut au moins.
-- **Vignette :** pochette de 136dp (160dp en grand), titre et artiste dessous.
+- **Vignette :** pochette de 136dp, ou de la largeur d'une colonne en grand, titre et détail dessous. Pour un album, une barre dit la part déjà présente.
+- **Clavier (PC) :** Espace pour lire, Ctrl+←/→ pour changer de morceau, Ctrl+F pour chercher, Ctrl+1 à 5 pour les onglets, Ctrl+, pour les réglages, Échap pour revenir.
 - **Boutons :** plein pour l'action principale ; contour (`BoutonSecondaire`) à côté ; texte dans les lignes et les titres.
 - **Vérification :** le morceau en grand change à chaque case cochée, l'avant et l'après restent alignés, les trois réponses sont fixes en bas. Entrée, flèches et Suppr sur PC.
-- **Lecteur réduit :** au-dessus de la navigation dès qu'un morceau est choisi. L'ouvrir montre la grande pochette, la position et la suite.
+- **Barre de lecture (grand écran) :** morceau à gauche, commandes et position au centre, paroles et suite à droite.
+- **Lecteur réduit (téléphone) :** au-dessus de la navigation dès qu'un morceau est choisi. L'ouvrir montre la grande pochette, la position et la suite.
 - **Conseil :** une ligne et trois icônes, toujours dans le même ordre : ignorer, plus tard, télécharger (seule en indigo). La ligne reste en place pendant et après le téléchargement.
 - **Essai :** le bouton Écouter d'un conseil est posé sur sa pochette, sous un voile sombre. La lecture propose alors de télécharger. Un anneau autour du bouton Pause montre qu'il charge, au départ et après un saut.
 - **Recherche à télécharger :** le champ en tête de Conseillés. Ses résultats remplacent les listes ; ceux que seul YouTube connaît viennent après, sous leur titre.
@@ -166,7 +172,7 @@ Coins doux et constants : 6dp pour les petites pochettes et les étiquettes, 12d
 ### Do:
 - **Do** montrer la pochette de chaque morceau, et la note neutre quand il n'y en a pas.
 - **Do** réserver l'indigo aux actions et à la sélection.
-- **Do** vérifier chaque écran avec `./gradlew :bureau:test -Pcaptures` (téléphone, PC, clair, sombre).
+- **Do** vérifier chaque écran avec `./gradlew :bureau:test -Pcaptures` (téléphone, fenêtres moyenne, normale et grande, clair, sombre).
 
 ### Don't:
 - **Don't** ajouter une phrase d'explication quand un titre et un compteur suffisent.

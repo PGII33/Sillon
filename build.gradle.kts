@@ -7,4 +7,5 @@ plugins {
     alias(libs.plugins.android.kmp.library) apply false
 }
 
-allprojects { version = "0.1.0" }
+// Une nouvelle version sort quand ce fichier change sur main.
+allprojects { version = rootProject.file("version.txt").readText().trim() }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -165,17 +166,29 @@ internal fun Vide(icone: ImageVector, titre: String, detail: String, action: (@C
         action?.let { Box(Modifier.padding(top = 20.dp)) { it() } }
     }
 
-/** Liste en une ou plusieurs colonnes selon la place. [colonnes] faux : toujours une seule, à largeur lisible. */
+/**
+ * Comment ranger une liste. [UNE] : une colonne à largeur lisible. [LIGNES] : des lignes, sur autant de colonnes que possible.
+ * [TABLEAU] : des lignes sur toute la largeur si elle suffit aux colonnes d'un tableau, sinon comme [LIGNES]. [POCHETTES] : un mur de pochettes sur grand écran, sinon comme [LIGNES].
+ */
+internal enum class Colonnes { UNE, LIGNES, TABLEAU, POCHETTES }
+
 @Composable
-internal fun Grille(marges: PaddingValues, colonnes: Boolean = true, contenu: LazyGridScope.() -> Unit) {
-    val bord = marge
-    Box(Modifier.fillMaxSize(), Alignment.TopStart) {
+internal fun Grille(marges: PaddingValues, colonnes: Colonnes = Colonnes.LIGNES, contenu: LazyGridScope.() -> Unit) {
+    val f = LocalFormat.current
+    val etat = rememberLazyGridState()
+    val pochettes = colonnes == Colonnes.POCHETTES && f.large
+    Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
-            if (colonnes) GridCells.Adaptive(328.dp) else GridCells.Fixed(1),
-            Modifier.widthIn(max = if (colonnes) 1160.dp else 760.dp).fillMaxSize(),
-            contentPadding = PaddingValues(bord, marges.calculateTopPadding() + 8.dp, bord, marges.calculateBottomPadding() + 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(32.dp), content = contenu,
+            when {
+                pochettes -> GridCells.Fixed(f.colonnes)
+                colonnes == Colonnes.UNE || colonnes == Colonnes.TABLEAU && f.tableau -> GridCells.Fixed(1)
+                else -> GridCells.Adaptive(minOf(328.dp, f.contenu - f.marge * 2))
+            },
+            Modifier.fillMaxSize(), etat,
+            contentPadding = PaddingValues(f.marge, marges.calculateTopPadding() + 8.dp, if (colonnes == Colonnes.UNE) maxOf(f.marge, f.contenu - f.marge - 760.dp) else f.marge, marges.calculateBottomPadding() + 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (pochettes) Format.ECART else 32.dp), content = contenu,
         )
+        Ascenseur(etat, Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(top = marges.calculateTopPadding() + 4.dp, bottom = marges.calculateBottomPadding() + 4.dp, end = 2.dp))
     }
 }
 internal fun LazyGridScope.bande(cle: Any? = null, contenu: @Composable () -> Unit) = item(cle, span = { GridItemSpan(maxLineSpan) }) { contenu() }
@@ -200,4 +213,79 @@ internal fun Modifier.deborder(marge: Dp) = layout { mesurable, contraintes ->
     val place = mesurable.measure(contraintes.copy(minWidth = contraintes.maxWidth + 2 * m, maxWidth = contraintes.maxWidth + 2 * m))
     layout(contraintes.maxWidth, place.height) { place.place(-m, 0) }
 }
-internal val marge: Dp @Composable get() = if (LocalLarge.current) 24.dp else 16.dp
+
+/** Pochette, titre et détail, l'un sous l'autre. [avance] : part déjà là, de 0 à 1. */
+@Composable
+internal fun Vignette(titre: String, detail: String?, taille: Dp, ouvrir: () -> Unit, modifier: Modifier = Modifier, etiquette: String? = null, avance: Float? = null, action: String? = null, pochette: @Composable (Dp) -> Unit) =
+    Column(modifier.width(taille).padding(bottom = 16.dp).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = action, role = Role.Button, onClick = ouvrir)) {
+        Box {
+            pochette(taille)
+            etiquette?.let { Etiquette(it, Modifier.align(Alignment.BottomStart).padding(8.dp)) }
+        }
+        if (avance != null) LinearProgressIndicator({ avance }, Modifier.fillMaxWidth().padding(top = 8.dp).height(4.dp), gapSize = 0.dp, drawStopIndicator = {})
+        Text(titre, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Discret(detail ?: "", lignes = 1)
+    }
+
+/** Quelques pochettes : une rangée qui défile sur téléphone, [rangees] rangées entières sur grand écran. */
+@Composable
+internal fun <T> Vignettes(liste: List<T>, rangees: Int, vignette: @Composable (T, Dp) -> Unit) {
+    val f = LocalFormat.current
+    if (!f.large) LazyRow(Modifier.deborder(f.marge), contentPadding = PaddingValues(horizontal = f.marge), horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(liste.size) { vignette(liste[it], f.vignette) } }
+    else Column { liste.take(rangees * f.colonnes).chunked(f.colonnes).forEach { r -> Row(horizontalArrangement = Arrangement.spacedBy(Format.ECART)) { r.forEach { vignette(it, f.vignette) } } } }
+}
+
+/** Choix côte à côte : ils défilent sur téléphone, passent à la ligne sur grand écran. */
+@Composable
+internal fun <T> Puces(choix: List<T>, actuel: T, nom: (T) -> String, modifier: Modifier = Modifier, choisir: (T) -> Unit) {
+    val puce = @Composable { c: T -> FilterChip(c == actuel, { choisir(c) }, { Text(nom(c)) }) }
+    if (LocalFormat.current.large) FlowRow(modifier, Arrangement.spacedBy(8.dp)) { choix.forEach { puce(it) } }
+    else LazyRow(modifier.deborder(marge), contentPadding = PaddingValues(horizontal = marge), horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(choix.size) { puce(choix[it]) } }
+}
+
+/** Champ de recherche et choix en tête d'une liste : sur la même ligne quand la place le permet. */
+@Composable
+internal fun Tete(champ: @Composable (Modifier) -> Unit, puces: @Composable (Modifier) -> Unit) =
+    if (LocalFormat.current.tableau) Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) { champ(Modifier.width(340.dp)); puces(Modifier.weight(1f)) }
+    else Column { champ(Modifier.fillMaxWidth()); puces(Modifier.padding(top = 8.dp)) }
+
+/** Ordre d'une liste : ce qui sert, et les autres au toucher. */
+@Composable
+internal fun <T> Tri(choix: List<T>, actuel: T, nom: (T) -> String, icone: ImageVector = Icones.Trier, role: String = "Trier", choisir: (T) -> Unit) = Box {
+    var ouvert by remember { mutableStateOf(false) }
+    TextButton({ ouvert = true }, contentPadding = ButtonDefaults.TextButtonWithIconContentPadding) { Icon(icone, role, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(nom(actuel)) }
+    DropdownMenu(ouvert, { ouvert = false }) {
+        choix.forEach { c -> DropdownMenuItem({ Text(nom(c)) }, { ouvert = false; choisir(c) }, trailingIcon = { if (c == actuel) Icon(Icones.Fait, "Choisi", tint = MaterialTheme.colorScheme.primary) }) }
+    }
+}
+
+/** Haut d'un album ou d'un artiste : les actions sont à côté de la pochette quand la place le permet, dessous sinon. */
+@Composable
+internal fun TeteDePage(titre: String, details: List<String>, pochette: (@Composable (Dp) -> Unit)?, actions: @Composable FlowRowScope.() -> Unit) {
+    val f = LocalFormat.current
+    val boutons = @Composable { FlowRow(Modifier.padding(top = 16.dp), Arrangement.spacedBy(8.dp), content = actions) }
+    Column(Modifier.padding(bottom = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (f.large) 28.dp else 16.dp)) {
+            pochette?.invoke(if (f.tableau) 208.dp else if (f.large) 160.dp else 120.dp)
+            Column(Modifier.weight(1f)) {
+                Text(titre, style = if (f.tableau) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                details.forEach { Discret(it, lignes = 2) }
+                if (f.large) boutons()
+            }
+        }
+        if (!f.large) boutons()
+    }
+}
+
+/** Noms des colonnes d'un tableau, au-dessus de ses lignes. */
+@Composable
+internal fun NomsDeColonnes(contenu: @Composable RowScope.() -> Unit) = Column {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically, contenu)
+    HorizontalDivider(Modifier.padding(bottom = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+}
+/** Ligne d'un tableau. Les largeurs doivent suivre [NomsDeColonnes]. */
+@Composable
+internal fun LigneDeTableau(ouvrir: (() -> Unit)?, contenu: @Composable RowScope.() -> Unit) = Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).then(if (ouvrir != null) Modifier.clickable(role = Role.Button, onClick = ouvrir) else Modifier).heightIn(min = 60.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+    Arrangement.spacedBy(16.dp), Alignment.CenterVertically, contenu,
+)

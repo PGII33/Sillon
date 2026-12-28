@@ -65,7 +65,7 @@ _Avoid_: index, scan
 ### Conseils
 
 **Conseil**:
-Morceau absent de la **bibliothèque** que Sillon suggère d'acquérir : une **vidéo aimée**, ou une piste d'un **album entamé**. L'interface dit « Conseillés ».
+Morceau absent de la **bibliothèque** que Sillon suggère d'acquérir : une **vidéo aimée**, une piste d'un **album entamé**, ou d'une **sortie** d'un artiste présent. L'interface dit « Conseillés ».
 _Avoid_: recommandation, proposition (qui porte sur des métadonnées)
 
 **Vidéo aimée**:
@@ -73,6 +73,10 @@ Musique que l'utilisateur a likée sur YouTube. Elle est seulement lue : contrai
 
 **Album entamé**:
 Album dont la **bibliothèque** contient au moins un **morceau**, mais pas tous.
+
+**Sortie**:
+Album, EP ou single publié par un artiste. Pour un artiste, Sillon montre les sorties qui manquent à la **bibliothèque**, sans les singles dont chaque piste figure déjà dans une autre sortie.
+_Avoid_: disque, discographie
 
 **Essai**:
 Écoute d'un **conseil** sans l'acquérir. Le son se lit en continu depuis YouTube, rien n'est enregistré.

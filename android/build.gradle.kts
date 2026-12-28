@@ -11,9 +11,17 @@ android {
         applicationId = "io.github.pgii33.sillon"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
+        // Doit grandir à chaque version : « 1.2.3 » donne 1002003.
+        versionCode = version.toString().split(".").fold(0) { n, p -> n * 1000 + p.toInt() }
         versionName = version.toString()
     }
+    // La même clé pour toutes les versions publiées, sinon Android refuse la mise à jour. Elle reste hors du dépôt.
+    val cle = providers.environmentVariable("SILLON_CLE").orNull
+    if (cle != null) signingConfigs.create("publiee") {
+        storeFile = file(cle); keyAlias = "sillon"
+        storePassword = providers.environmentVariable("SILLON_CLE_MOT_DE_PASSE").get(); keyPassword = storePassword
+    }
+    buildTypes { release { signingConfig = signingConfigs.findByName("publiee") } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     // Python et ffmpeg pèsent lourd : un fichier par type de processeur (x86_64 : émulateur).
     splits.abi {

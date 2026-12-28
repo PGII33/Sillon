@@ -41,7 +41,7 @@ internal fun EcranPlaylists(vue: Vue, m: PaddingValues) {
         )
     }
     val actives = vue.sources.map { it.id }.toSet()
-    Grille(m, colonnes = false) {
+    Grille(m, Colonnes.UNE) {
         val liste = vue.playlists
         if (liste != null && liste.isEmpty()) item { Vide(Icones.Playlists, "Aucune playlist", "Crée-en une sur YouTube, puis reviens ici.") }
         else item { Discret("Seules les playlists activées seront vidées.", Modifier.padding(bottom = 8.dp)) }
@@ -53,7 +53,7 @@ internal fun EcranPlaylists(vue: Vue, m: PaddingValues) {
 
 @Composable
 internal fun EcranHistorique(vue: Vue, m: PaddingValues) {
-    Grille(m, colonnes = false) {
+    Grille(m, Colonnes.UNE) {
         val liste = vue.retraits ?: return@Grille
         if (liste.isEmpty()) item { Vide(Icones.Historique, "Rien n'a encore été retiré", "Chaque vidéo retirée d'une playlist se retrouve ici, avec de quoi l'y remettre.") }
         liste.groupBy { it.date.jour() }.forEach { (jour, retraits) ->
@@ -71,6 +71,7 @@ internal fun EcranHistorique(vue: Vue, m: PaddingValues) {
 @Composable
 internal fun EcranReglages(vue: Vue, m: PaddingValues) {
     var saisie by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(saisie != null) { vue.ecrit = saisie != null; onDispose { vue.ecrit = false } }
     saisie?.let { cle ->
         AlertDialog(
             onDismissRequest = { saisie = null },
@@ -82,7 +83,7 @@ internal fun EcranReglages(vue: Vue, m: PaddingValues) {
     }
     val libre = vue.occupation == null
     val r = vue.reglages
-    Grille(m, colonnes = false) {
+    Grille(m, Colonnes.UNE) {
         item { Titre("Récolte") }
         item { Reglage("Dossier de musique", vue.bibliotheque?.path ?: "Aucun", "Changer", libre, vue::choisirDossier) }
         item { Interrupteur("Convertir en MP3", "Sinon, le son reste dans son format d'origine, sans perte.", r.mp3) { vue.regler(r.copy(mp3 = it)) } }
@@ -110,7 +111,36 @@ internal fun EcranReglages(vue: Vue, m: PaddingValues) {
             ) { if (vue.cleAcoustId) vue.relierAcoustId() else saisie = "" }
         }
         if (vue.cleAcoustId) item { Reglage("Clé AcoustID", "Enregistrée", "Changer", libre) { saisie = "" } }
+        item { Titre("Application") }
+        item { Ligne("Thème", if (r.theme == ThemeVoulu.SYSTEME) "Comme le système" else null, fin = { Tri(ThemeVoulu.entries, r.theme, { it.nom }, Icones.Theme, "Choisir le thème") { vue.regler(r.copy(theme = it)) } }) }
+        val maj = vue.plateforme.misesAJour
+        if (maj == null) item { Ligne("Version", "${Version.ACTUELLE}") }
+        else {
+            item { MiseAJour(vue, maj) }
+            item { Interrupteur("Mises à jour automatiques", "Prépare les nouvelles versions dès qu'elles sortent.", r.majSeule) { vue.regler(r.copy(majSeule = it)) } }
+        }
     }
+}
+
+@Composable
+private fun MiseAJour(vue: Vue, m: MisesAJour) {
+    val s by m.suivi.collectAsState()
+    // Relire ces états ici rend le bouton dès que le travail finit.
+    val recolte by vue.atelier.suivi.collectAsState(); val etabli by vue.etabli.suivi.collectAsState(); val conseils by vue.conseiller.suivi.collectAsState()
+    val calme = !recolte.enCours && etabli.travail == null && conseils.enCours.isEmpty() && vue.calme
+    val detail = when {
+        s.prepare -> "Préparation de la ${s.nouvelle}" + (s.avance?.let { ", ${(it * 100).toInt()} %" } ?: "")
+        s.cherche -> "Recherche"
+        s.prete -> if (calme) "La ${s.nouvelle} est prête" else "La ${s.nouvelle} est prête, elle attend la fin du travail en cours"
+        s.nouvelle != null -> "La ${s.nouvelle} est sortie"
+        s.verifiee -> "À jour"
+        else -> null
+    }
+    Ligne("Sillon ${m.actuelle}", detail, erreur = s.erreur, lignesDetail = 2, fin = {
+        if (s.cherche || s.prepare) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 3.dp)
+        else if (s.prete) Button(vue::installerMaj, enabled = calme) { Text("Installer") }
+        else BoutonSecondaire(vue::chercherMaj) { Text(if (s.nouvelle != null) "Télécharger" else "Vérifier") }
+    })
 }
 
 @Composable

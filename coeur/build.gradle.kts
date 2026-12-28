@@ -10,3 +10,5 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 tasks.test { useJUnitPlatform() }
+// L'appli connaît sa version par cette ressource.
+tasks.processResources { from(rootProject.file("version.txt")) { rename { "sillon-version.txt" } } }

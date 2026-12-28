@@ -33,16 +33,24 @@ data class SuiviConseils(
     val essai: String? = null,
     /** La dernière recherche par nom. Nul s'il n'y en a pas. */
     val trouvailles: Trouvailles? = null,
+    /** Albums ouverts sans faire partie des autres listes : trouvés par leur nom, ou mis de côté. */
+    val ouverts: Map<String, AlbumConseille> = emptyMap(),
+    /** Albums dont on cherche les pistes. */
+    val charges: Set<String> = emptySet(),
+    /** L'artiste ouvert, dans l'onglet Conseillés. */
+    val artiste: ArtisteConseille? = null,
 ) {
     val aimeesProposees: List<Conseil> by lazy { aimees.orEmpty().filter { it.cle !in decisions } }
     val albumsProposes: List<AlbumConseille> by lazy { albums.orEmpty().filter { it.conseil.cle !in decisions } }
+    /** Un album dont les pistes sont connues, d'où qu'il vienne. */
+    fun album(cle: String?): AlbumConseille? = albums.orEmpty().find { it.conseil.cle == cle } ?: artiste?.sorties?.find { it.conseil.cle == cle } ?: ouverts[cle]
     /** Les plus récents d'abord. */
     fun ranges(choix: Choix): List<Conseil> = decisions.values.filter { it.choix == choix }.map { it.conseil }.reversed()
 }
 
 /** Ce qu'une recherche par nom a donné. [videos] : ce que seul YouTube connaît. [erreurs] : les services qui n'ont pas répondu. */
 data class Trouvailles(
-    val texte: String, val morceaux: List<PisteDAlbum> = emptyList(), val videos: List<PisteDAlbum> = emptyList(), val enCours: Boolean = true, val erreurs: List<String> = emptyList(),
+    val texte: String, val morceaux: List<PisteDAlbum> = emptyList(), val videos: List<PisteDAlbum> = emptyList(), val albums: List<Conseil> = emptyList(), val enCours: Boolean = true, val erreurs: List<String> = emptyList(),
     /** Distingue deux recherches du même texte. */
     internal val jeton: Any = Any(),
 )
@@ -91,7 +99,14 @@ class Conseiller(
         vu = morceaux
         // Ce qui vient d'arriver a quitté les listes : inutile de le signaler encore.
         fun revoir(l: List<PisteDAlbum>) = l.map { it.copy(present = presence.de(it.conseil)) }
-        if (change) etat.update { s -> s.copy(acquis = s.acquis.filterValues { f -> morceaux.none { it.fichier == f } }, trouvailles = s.trouvailles?.let { it.copy(morceaux = revoir(it.morceaux), videos = revoir(it.videos)) }) }
+        fun revus(a: AlbumConseille) = a.copy(pistes = revoir(a.pistes))
+        if (change) etat.update { s ->
+            s.copy(
+                acquis = s.acquis.filterValues { f -> morceaux.none { it.fichier == f } },
+                trouvailles = s.trouvailles?.let { it.copy(morceaux = revoir(it.morceaux), videos = revoir(it.videos)) },
+                ouverts = s.ouverts.mapValues { revus(it.value) }, artiste = s.artiste?.let { it.copy(sorties = it.sorties.map(::revus)) },
+            )
+        }
     }
 
     private fun chercherAimees(presence: Presence, relire: Boolean) {
@@ -134,6 +149,49 @@ class Conseiller(
         }
     }
 
+    // ---- Albums ouverts et artistes
+
+    /** Cherche les pistes d'un album, s'il ne les a pas déjà. Rend faux s'il n'existe plus. */
+    fun charger(c: Conseil): Boolean {
+        if (etat.value.album(c.cle) != null) return true
+        etat.update { it.copy(charges = it.charges + c.cle) }
+        try {
+            val (album, pistes) = albums().pistes(c.album!!) ?: return false
+            val presence = Presence(catalogue.suivi.value.morceaux, espace.bibliotheque)
+            // Garde la clé de la demande, même si Deezer nomme l'album autrement cette fois.
+            etat.update { it.copy(ouverts = it.ouverts + (c.cle to AlbumConseille(c.copy(album = album), pistes.map { p -> PisteDAlbum(p, presence.de(p)) }))) }
+            return pistes.isNotEmpty()
+        } finally { etat.update { it.copy(charges = it.charges - c.cle) } }
+    }
+
+    /**
+     * Cherche tout ce que [nom] a sorti, dans [SuiviConseils.artiste]. Un single dont chaque piste figure déjà dans une sortie montrée avant lui n'apprend rien : il est omis.
+     * S'exécute sur le fil appelant ; l'interrompre y renonce.
+     */
+    fun ouvrirArtiste(nom: String) {
+        if (etat.value.artiste.let { it?.nom == nom && !it.enCours && it.erreur == null }) return
+        var a = ArtisteConseille(nom)
+        etat.update { it.copy(artiste = a) }
+        fun publier(nouvel: ArtisteConseille) { etat.update { if (it.artiste?.jeton === a.jeton) it.copy(artiste = nouvel) else it }; a = nouvel }
+        val fils = Executors.newFixedThreadPool(3, ::FilArretable)
+        try {
+            val chercheur = albums()
+            val sorties = arretable { chercheur.sorties(nom) } ?: return publier(a.copy(erreur = "Artiste inconnu de Deezer"))
+            val presence = Presence(catalogue.suivi.value.morceaux, espace.bibliotheque)
+            val vues = HashSet<String>()
+            sorties.map { fils.submit(Callable { chercheur.pistes(it) }) }.forEach { futur ->
+                val (album, pistes) = (try { futur.get() } catch (e: ExecutionException) { throw e.cause ?: e }) ?: return
+                val nouvelles = pistes.map { it.cle }.filter(vues::add)
+                val conseil = Conseil.de(album)
+                if (nouvelles.isNotEmpty() && a.sorties.none { it.conseil.cle == conseil.cle }) publier(a.copy(sorties = a.sorties + AlbumConseille(conseil, pistes.map { PisteDAlbum(it, presence.de(it)) })))
+            }
+        } catch (e: InterruptedException) { throw e } catch (e: Exception) { publier(a.copy(erreur = if (e is ServiceIndisponible) e.message else expliquer(e))) }
+        finally { fils.shutdownNow(); publier(a.copy(enCours = false)) }
+    }
+
+    /** Paroles d'un conseil que l'on essaie. Null s'il n'en a pas. */
+    fun paroles(c: Conseil): Paroles? = albums().paroles(c)?.let(Paroles::lire)
+
     // ---- Téléchargement
 
     private val file = ConcurrentLinkedQueue<Conseil>()
@@ -141,7 +199,7 @@ class Conseiller(
 
     /** Met en file, sans attendre. [telecharger] fait le travail. Un album entier vaut ses pistes manquantes. */
     fun demander(choisis: List<Conseil>) {
-        val pistes = choisis.flatMap { c -> if (!c.entier) listOf(c) else etat.value.albums.orEmpty().find { it.conseil.cle == c.cle }?.manquantes.orEmpty() }
+        val pistes = choisis.flatMap { c -> if (!c.entier) listOf(c) else etat.value.album(c.cle)?.manquantes.orEmpty() }
         synchronized(file) {
             val nouveaux = pistes.distinctBy { it.cle }.filter { it.cle !in etat.value.enCours && it.cle !in etat.value.acquis }
             file += nouveaux
@@ -217,7 +275,7 @@ class Conseiller(
         (chercheur as? Metadonnees)?.avis?.let { nouveaux -> etat.update { it.copy(avis = it.avis + nouveaux) } }
         catalogue.relire()
         // Un album mis de côté puis complété n'a plus rien à y faire.
-        etat.value.albums.orEmpty().filter { a -> a.conseil.cle in etat.value.decisions && a.manquantes.all { it.cle in etat.value.acquis } }.forEach { decider(it.conseil, null) }
+        etat.value.let { s -> s.decisions.keys.mapNotNull(s::album) }.filter { a -> a.manquantes.all { it.cle in etat.value.acquis } }.forEach { decider(it.conseil, null) }
     }
 
     /** Une vidéo aimée est déjà là ; une piste d'album se cherche. Ce qui reste introuvable est conclu aussitôt. */
@@ -287,12 +345,13 @@ class Conseiller(
         fun publier(nouvelles: Trouvailles) { etat.update { if (it.trouvailles?.jeton === r.jeton) it.copy(trouvailles = nouvelles) else it }; r = nouvelles }
         val presence = Presence(catalogue.suivi.value.morceaux, espace.bibliotheque)
         fun pistes(l: List<Conseil>, sauf: List<PisteDAlbum> = emptyList()) = l.distinctBy { it.cle }.filter { c -> sauf.none { it.conseil.cle == c.cle } }.map { PisteDAlbum(it, presence.de(it)) }
-        val pannes = ArrayList<String>()
+        val pannes = LinkedHashSet<String>()
         fun <T> tenter(action: () -> List<T>): List<T> = try { arretable(action) } catch (e: InterruptedException) { throw e } catch (e: Exception) { pannes += expliquer(e); emptyList() }
         try {
             publier(r.copy(morceaux = pistes(tenter { albums().chercher(voulu) })))
+            publier(r.copy(albums = tenter { albums().chercherAlbums(voulu) }.map(Conseil::de).distinctBy { it.cle }))
             publier(r.copy(videos = pistes(tenter { outils.preparer {}; outils.telechargeur.chercher(voulu) }.map(Conseil::de), r.morceaux)))
-        } finally { publier(r.copy(enCours = false, erreurs = pannes)) }
+        } finally { publier(r.copy(enCours = false, erreurs = pannes.toList())) }
     }
 
     fun oublierRecherche() = etat.update { it.copy(trouvailles = null) }

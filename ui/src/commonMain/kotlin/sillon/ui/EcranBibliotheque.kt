@@ -17,9 +17,9 @@ internal fun EcranBibliotheque(vue: Vue, m: PaddingValues) {
     val s by vue.etabli.suivi.collectAsState()
     val acces by vue.plateforme.accesFichiers.collectAsState()
     val pret = acces && vue.bibliotheque != null
-    Grille(m, colonnes = false) {
+    Grille(m) {
         if (!s.lue && pret) return@Grille
-        item {
+        bande("bilan") {
             Bloc {
                 Text(if (s.connus == 0) "Aucun morceau scanné" else morceaux(s.connus), style = MaterialTheme.typography.headlineSmall)
                 Text(
@@ -31,23 +31,20 @@ internal fun EcranBibliotheque(vue: Vue, m: PaddingValues) {
             }
         }
         remarques(s)
-        if (pret) item {
-            Column(Modifier.padding(top = 12.dp)) {
-                if (vue.aVerifier(s).isNotEmpty()) Rubrique(Icones.Verifier, "À vérifier", morceaux(vue.aVerifier(s).size)) { vue.aller(Onglet.Verifier) }
-                if (s.aReparer.isNotEmpty()) Rubrique(Icones.Reparer, "Extensions à réparer", morceaux(s.aReparer.size)) { vue.ouvrir(Ecran.Reparations) }
-                if (s.connus > 0) Rubrique(Icones.Ranger, "Rangement", "Artiste/Album/01 Titre") { vue.ouvrir(Ecran.Rangements) }
-                if (s.doublons.isNotEmpty() || s.doublonsIgnores.isNotEmpty())
-                    Rubrique(Icones.Doublons, "Doublons", if (s.doublons.isEmpty()) compter(s.doublonsIgnores.size, "ignoré") else "${morceaux(s.doublons.size)} en plusieurs exemplaires") { vue.ouvrir(Ecran.Doublons) }
-                if (s.retouches.isNotEmpty()) Rubrique(Icones.Annuler, "Modifications faites", "${s.retouches.size}, annulables pendant 90 jours") { vue.ouvrir(Ecran.Retouches) }
-                Rubrique(Icones.Ignorer, "Dossiers ignorés", vue.exclusions.joinToString().ifEmpty { "Aucun" }) { vue.ouvrirExclusions() }
-            }
-        }
+        if (!pret) return@Grille
+        bande("air") { Spacer(Modifier.height(12.dp)) }
+        if (vue.aVerifier(s).isNotEmpty()) rubrique(Icones.Verifier, "À vérifier", morceaux(vue.aVerifier(s).size)) { vue.aller(Onglet.Verifier) }
+        if (s.aReparer.isNotEmpty()) rubrique(Icones.Reparer, "Extensions à réparer", morceaux(s.aReparer.size)) { vue.ouvrir(Ecran.Reparations) }
+        if (s.connus > 0) rubrique(Icones.Ranger, "Rangement", "Artiste/Album/01 Titre") { vue.ouvrir(Ecran.Rangements) }
+        if (s.doublons.isNotEmpty() || s.doublonsIgnores.isNotEmpty())
+            rubrique(Icones.Doublons, "Doublons", if (s.doublons.isEmpty()) compter(s.doublonsIgnores.size, "ignoré") else "${morceaux(s.doublons.size)} en plusieurs exemplaires") { vue.ouvrir(Ecran.Doublons) }
+        if (s.retouches.isNotEmpty()) rubrique(Icones.Annuler, "Modifications faites", "${s.retouches.size}, annulables pendant 90 jours") { vue.ouvrir(Ecran.Retouches) }
+        rubrique(Icones.Ignorer, "Dossiers ignorés", vue.exclusions.joinToString().ifEmpty { "Aucun" }) { vue.ouvrirExclusions() }
     }
 }
 
-@Composable
-private fun Rubrique(icone: ImageVector, titre: String, detail: String, ouvrir: () -> Unit) =
-    Ligne(titre, detail, ouvrir = ouvrir, debut = { IconeLigne(icone, MaterialTheme.colorScheme.primary) }, fin = { Icon(Icones.Suite, null, Modifier.padding(end = 8.dp), tint = MaterialTheme.colorScheme.outline) })
+private fun LazyGridScope.rubrique(icone: ImageVector, titre: String, detail: String, ouvrir: () -> Unit) =
+    item(titre) { Ligne(titre, detail, ouvrir = ouvrir, debut = { IconeLigne(icone, MaterialTheme.colorScheme.primary) }, fin = { Icon(Icones.Suite, null, Modifier.padding(end = 8.dp), tint = MaterialTheme.colorScheme.outline) }) }
 
 /** Ce que le dernier travail n'a pas pu faire. */
 internal fun LazyGridScope.remarques(s: SuiviBibliotheque) =
@@ -95,7 +92,7 @@ internal fun EcranDoublons(vue: Vue, m: PaddingValues) {
             dismissButton = { TextButton({ aSupprimer = null }) { Text("Garder") } },
         )
     }
-    Grille(m, colonnes = false) {
+    Grille(m, Colonnes.UNE) {
         if (s.doublons.isEmpty()) item { Vide(Icones.Fait, "Aucun doublon", if (s.doublonsIgnores.isEmpty()) "Aucun morceau scanné n'est présent deux fois." else "Seuls restent ceux que tu ignores.") }
         else item { Discret("Même titre, même artiste, même durée. Touche un morceau pour l'écouter.") }
         remarques(s)
@@ -128,7 +125,7 @@ internal fun EcranRangements(vue: Vue, m: PaddingValues) {
     val s by vue.etabli.suivi.collectAsState()
     val libre = s.travail == null
     val liste = s.rangements
-    Grille(m, colonnes = false) {
+    Grille(m, Colonnes.UNE) {
         item {
             Bloc {
                 Text(
@@ -165,7 +162,7 @@ internal fun EcranRetouches(vue: Vue, m: PaddingValues) {
         confirmButton = { TextButton({ vue.annulerRetouches(s.retouches); confirmer = false }) { Text("Tout annuler") } },
         dismissButton = { TextButton({ confirmer = false }) { Text("Garder") } },
     )
-    Grille(m, colonnes = false) {
+    Grille(m, Colonnes.UNE) {
         if (s.retouches.isEmpty()) item { Vide(Icones.Annuler, "Aucune modification", "Ce que Sillon écrit dans tes fichiers s'annule ici pendant 90 jours.") }
         remarques(s)
         s.retouches.groupBy { it.date.jour() }.entries.forEachIndexed { i, (jour, liste) ->
@@ -181,7 +178,7 @@ internal fun EcranRetouches(vue: Vue, m: PaddingValues) {
 }
 
 @Composable
-internal fun EcranExclusions(vue: Vue, m: PaddingValues) = Grille(m, colonnes = false) {
+internal fun EcranExclusions(vue: Vue, m: PaddingValues) = Grille(m, Colonnes.UNE) {
     item { Discret("Ni scannés, ni modifiés, ni rangés.", Modifier.padding(bottom = 8.dp)) }
     items((vue.dossiers + vue.exclusions).distinct().sorted(), { it }) { d ->
         Row(

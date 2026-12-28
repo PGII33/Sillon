@@ -18,6 +18,7 @@ import sillon.ui.Ecran
 import sillon.ui.Onglet
 import sillon.ui.Rayon
 import sillon.ui.Vue
+import sillon.ui.raccourci
 import java.io.File
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -85,6 +86,11 @@ class EcransTest {
             val album = AlbumConnu(titre, titre, artiste, 2001)
             return album to pistes.mapIndexed { i, t -> Conseil(t, artiste, 200 + i * 7, album = album, piste = i + 1) }
         }
+        override fun chercherAlbums(texte: String) = listOf(AlbumConnu("j1", "Genesis", "Busta Rhymes", 2001), AlbumConnu("j2", "Genesis", "Genesis", 1983), AlbumConnu("j3", "Genesis (Deluxe Edition)", "Un artiste au nom long", 2019), AlbumConnu("j4", "Genesis", "Justice", 2007, type = TypeDeSortie.SINGLE))
+        override fun pistes(album: AlbumConnu) = album to (1..if (album.type == TypeDeSortie.SINGLE) 2 else 9).map { Conseil(if (it == 1) album.titre else "${album.titre} $it", album.artiste, 190 + it, album = album, piste = it) }
+        override fun sorties(artiste: String) = listOf("Moon Safari" to 1998, "10 000 Hz Legend" to 2001, "Talkie Walkie" to 2004, "Pocket Symphony" to 2007, "Love 2" to 2009).map { (t, a) -> AlbumConnu("s$t", t, artiste, a) } +
+            AlbumConnu("sp", "Premiers symptômes", artiste, 1997, type = TypeDeSortie.EP) + listOf("Sexy Boy", "Kelly Watch the Stars", "Radio #1").map { AlbumConnu("s$it", it, artiste, 1998, type = TypeDeSortie.SINGLE) }
+        override fun paroles(c: Conseil) = PAROLES
         override fun chercher(texte: String) = listOf("Justice" to 235, "Phil Collins" to 201, "Grimes" to 255).map { (a, d) -> Conseil("Genesis", a, d, album = AlbumConnu(a, "Album", a)) }
         override fun fiche(piste: Conseil) = error("inutile ici")
     }
@@ -168,7 +174,7 @@ class EcransTest {
 
     @Test fun `tous les écrans s'affichent, sur téléphone et sur PC`() {
         remplir()
-        for ((nom, taille) in mapOf("tel" to (390 to 844), "pc" to (1040 to 760))) for (sombre in listOf(false, true)) {
+        for ((nom, taille) in mapOf("tel" to (390 to 844), "moyen" to (700 to 640), "pc" to (1240 to 800), "grand" to (1920 to 1080))) for (sombre in if (nom == "tel" || nom == "pc") listOf(false, true) else listOf(false)) {
             val vue = nouvelleVue()
             montrer(vue, nom + if (sombre) "-sombre" else "", taille.first, taille.second, sombre) { capturer ->
                 capturer("recolte")
@@ -180,6 +186,9 @@ class EcransTest {
                 surInterface { vue.rayon = Rayon.PlusTard }; capturer("conseils-plus-tard")
                 surInterface { vue.rayon = Rayon.Ignores }; capturer("conseils-ignores")
                 surInterface { vue.ouvrirAlbum(s.value.albumsProposes.first().conseil) }; capturer("album")
+                surInterface { vue.aller(Onglet.Conseils); vue.rayon = Rayon.Artistes }; capturer("conseils-artistes")
+                surInterface { vue.ouvrirArtiste("Air") }; capturer("artiste-sorties")
+                assertEquals(9, s.value.artiste!!.sorties.size); assertFalse(s.value.artiste!!.enCours)
                 surInterface { vue.aller(Onglet.Ecouter); vue.ecouter(vue.catalogue.suivi.value.morceaux, 4) }; capturer("ecouter")
                 surInterface { vue.recherche = "justice" }; capturer("recherche"); surInterface { vue.recherche = "" }
                 for (c in Classement.entries) { surInterface { vue.classement = c }; capturer("ecouter-" + c.name.lowercase()) }
@@ -188,15 +197,18 @@ class EcransTest {
                 surInterface { vue.ouvrir(Ecran.Paroles) }; capturer("paroles")
                 val essaye = s.value.aimees!!.first()
                 surInterface { vue.ecouter(listOf(Morceau(File(donnees, "essais/x"), essaye.titre, essaye.artiste, duree = 265, conseil = essaye, adresse = "https://exemple")), 0); vue.ouvrir(Ecran.Lecture) }; capturer("essai")
+                assertNotNull(runBlocking { vue.paroles(vue.lecteur.etat.value.courant!!) }, "un essai a ses paroles"); surInterface { vue.ouvrir(Ecran.Paroles) }; capturer("essai-paroles")
                 surInterface { vue.aller(Onglet.Conseils); vue.rayon = Rayon.Aimees }; capturer("conseils-essai")
                 surInterface { vue.chercherMusique("genesis") }; capturer("conseils-recherche")
+                val trouve = s.value.trouvailles!!.albums; assertEquals(4, trouve.size)
+                surInterface { vue.ouvrirAlbum(trouve[1]) }; capturer("album-trouve"); assertEquals(9, s.value.album(trouve[1].cle)!!.pistes.size); surInterface { vue.retour() }
                 assertEquals(listOf(true, false, false), s.value.trouvailles!!.morceaux.map { it.present != null }); surInterface { vue.ecrireDemande("") }
                 surInterface { s.value.decisions.values.forEach { vue.decider(it.conseil, null) } }
                 surInterface { vue.aller(Onglet.Verifier) }; capturer("verifier")
                 surInterface { vue.examiner(vue.aVerifier(vue.etabli.suivi.value).first()) }; capturer("examen")
                 surInterface { vue.confirmerTout = true }; capturer("tout-accepter"); surInterface { vue.confirmerTout = false }
                 surInterface { vue.aller(Onglet.Bibliotheque) }; capturer("bibliotheque")
-                for (e in Ecran.entries - setOf(Ecran.Examen, Ecran.Groupe, Ecran.Paroles, Ecran.Lecture)) {
+                for (e in Ecran.entries - setOf(Ecran.Examen, Ecran.Groupe, Ecran.Paroles, Ecran.Lecture, Ecran.Album, Ecran.Artiste)) {
                     surInterface {
                         vue.aller(Onglet.Bibliotheque)
                         when (e) { Ecran.Historique -> vue.ouvrirHistorique(); Ecran.Exclusions -> vue.ouvrirExclusions(); else -> vue.ouvrir(e) }
@@ -221,6 +233,21 @@ class EcransTest {
         montrer(nouvelleVue(), "tel", 390, 844, false) { it("debut") }
         remplir(); File(config, "jeton").delete()
         montrer(nouvelleVue(), "tel", 390, 844, false) { it("deconnecte") }
+    }
+
+    @Test fun `les raccourcis valent partout, sauf en écrivant`() {
+        remplir()
+        val vue = nouvelleVue()
+        montrer(vue, "clavier", 1240, 800, false) { _ ->
+            fun touche(k: Key, ctrl: Boolean = false) = surInterface { vue.raccourci(KeyEvent(k, KeyEventType.KeyDown, isCtrlPressed = ctrl)) }.also { laisserVivre(300) }
+            assertFalse(touche(Key.Spacebar), "rien à lire")
+            assertTrue(touche(Key.Three, ctrl = true)); assertEquals(Onglet.Ecouter, vue.onglet)
+            surInterface { vue.ecouter(vue.catalogue.suivi.value.morceaux, 0) }
+            assertTrue(touche(Key.Spacebar)); assertFalse(vue.lecteur.etat.value.joue)
+            touche(Key.F, ctrl = true); assertTrue(vue.ecrit); assertFalse(touche(Key.Spacebar)); assertFalse(vue.lecteur.etat.value.joue)
+            touche(Key.Comma, ctrl = true); assertEquals(Ecran.Reglages, vue.ecran); assertFalse(vue.ecrit); touche(Key.Escape); assertNull(vue.ecran)
+        }
+        assertEquals(true, lireTheme("v v u 1\n")); assertEquals(false, lireTheme("v u 2")); assertNull(lireTheme("v v u 0")); assertNull(lireTheme(""))
     }
 
     @Test fun `la vérification se fait au clavier`() {

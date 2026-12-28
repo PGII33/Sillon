@@ -4,6 +4,7 @@ import kotlinx.serialization.json.*
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /** Adresses des services, remplaçables dans les tests. */
 data class Adresses(
@@ -27,7 +28,7 @@ class Metadonnees(
     /** Ce que l'utilisateur doit savoir après la récolte, chaque message une seule fois. */
     val avis: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    private val agent = mapOf("User-Agent" to "Sillon/0.1.0")
+    private val agent = mapOf("User-Agent" to "Sillon/${Version.ACTUELLE}")
     private fun service(nom: String, intervalle: Long, entetes: Map<String, String> = agent) =
         ServiceWeb(nom, if (accelerer) 0 else intervalle, cache, entetes, if (accelerer) 0 else 2_000)
 
@@ -218,16 +219,41 @@ class Metadonnees(
                 meme(a.objet("artist")?.texte("name").orEmpty(), artiste) && a.texte("record_type") !in setOf("single", "compile") && !RECUEIL.containsMatchIn(nom) &&
                     (meme(nom, titre) || mots(titre).isNotEmpty() && memeNom(nom, titre))
             }.minByOrNull { if (meme(it.texte("title")!!, titre)) 0 else 1 } ?: return null
-        val id = trouve.texte("id")!!
-        val details = deezer.json("${adresses.deezer}/album/$id") ?: return null
-        val album = AlbumConnu(
-            id, trouve.texte("title")!!, trouve.objet("artist")!!.texte("name")!!, details.texte("release_date")?.take(4)?.toIntOrNull()?.takeIf { it > 0 },
-            genre(details), trouve.texte("cover_medium"), trouve.texte("cover_xl"),
-        )
-        val pistes = deezer.json("${adresses.deezer}/album/$id/tracks?limit=200")?.liste("data").orEmpty()
-        return album to pistes.map { p ->
-            Conseil(p.texte("title")!!, p.objet("artist")!!.texte("name")!!, p.texte("duration")?.toIntOrNull() ?: 0, album = album, piste = p.texte("track_position")?.toIntOrNull())
+        return pistes(connu(trouve, trouve.objet("artist")!!.texte("name")!!))
+    }
+
+    private fun connu(a: JsonObject, artiste: String) = AlbumConnu(
+        a.texte("id")!!, a.texte("title")!!, artiste, a.texte("release_date")?.take(4)?.toIntOrNull()?.takeIf { it > 0 }, vignette = a.texte("cover_medium"), pochette = a.texte("cover_xl"),
+        type = when (a.texte("record_type")) { "single" -> TypeDeSortie.SINGLE; "ep" -> TypeDeSortie.EP; else -> TypeDeSortie.ALBUM },
+    )
+
+    override fun chercherAlbums(texte: String): List<AlbumConnu> =
+        deezer.json("${adresses.deezer}/search/album?" + encoder(mapOf("q" to texte, "limit" to "12")), conservationMs = SEMAINE_MS)?.liste("data").orEmpty()
+            .mapNotNull { a -> a.objet("artist")?.texte("name")?.let { connu(a, it) } }
+
+    override fun pistes(album: AlbumConnu): Pair<AlbumConnu, List<Conseil>>? {
+        val details = deezer.json("${adresses.deezer}/album/${album.id}")?.takeIf { "error" !in it } ?: return null
+        val complet = album.copy(annee = details.texte("release_date")?.take(4)?.toIntOrNull()?.takeIf { it > 0 } ?: album.annee, genre = genre(details))
+        return complet to deezer.json("${adresses.deezer}/album/${album.id}/tracks?limit=200")?.liste("data").orEmpty().map { p ->
+            Conseil(p.texte("title")!!, p.objet("artist")!!.texte("name")!!, p.texte("duration")?.toIntOrNull() ?: 0, album = complet, piste = p.texte("track_position")?.toIntOrNull())
         }
+    }
+
+    override fun sorties(artiste: String): List<AlbumConnu>? {
+        val voulu = artisteComparable(artiste)
+        // Des homonymes existent : le plus suivi.
+        val trouve = deezer.json("${adresses.deezer}/search/artist?" + encoder(mapOf("q" to artiste, "limit" to "25")))?.liste("data").orEmpty()
+            .filter { artisteComparable(it.texte("name").orEmpty()) == voulu }.maxByOrNull { it.texte("nb_fan")?.toIntOrNull() ?: 0 } ?: return null
+        val nom = trouve.texte("name")!!
+        val toutes = buildList {
+            do {
+                val page = deezer.json("${adresses.deezer}/artist/${trouve.texte("id")}/albums?limit=$PAGE&index=$size", conservationMs = SEMAINE_MS)?.liste("data").orEmpty()
+                addAll(page)
+            } while (page.size == PAGE && size < 5 * PAGE)
+        }
+        return toutes.distinctBy { it.texte("id") }
+            .filter { it.texte("record_type") != "compile" && !RECUEIL.containsMatchIn(it.texte("title").orEmpty()) }
+            .sortedBy { it.texte("release_date") ?: "9999" }.map { connu(it, nom) }.sortedBy { it.type }
     }
 
     override fun chercher(texte: String): List<Conseil> =
@@ -261,6 +287,18 @@ class Metadonnees(
 
     // ---- LRCLIB
 
+    /** Une vidéo n'a pas toujours la durée du morceau : à défaut du même enregistrement, le texte sans ses instants. */
+    override fun paroles(c: Conseil): String? {
+        val (titre, artiste) = titreAChercher(c.titre) to Fiche(c.titre, c.artiste).dossierArtiste
+        paroles(Fiche(titre, artiste), c.duree)?.let { return it }
+        val trouvees = lrclib.json("${adresses.paroles}/search?" + encoder(mapOf("artist_name" to artiste, "track_name" to titre)), conservationMs = SEMAINE_MS)?.liste("data").orEmpty()
+            .filter { memeNom(it.texte("trackName").orEmpty(), titre) && artisteComparable(Fiche("", it.texte("artistName").orEmpty()).dossierArtiste) == artisteComparable(artiste) }
+            .sortedBy { abs((it.texte("duration")?.toDoubleOrNull() ?: 0.0) - c.duree) }
+        fun JsonObject.texteOuRien(cle: String) = texte(cle)?.ifBlank { null }
+        return trouvees.filter { abs((it.texte("duration")?.toDoubleOrNull() ?: 0.0) - c.duree) <= 2.5 }.firstNotNullOfOrNull { it.texteOuRien("syncedLyrics") }
+            ?: trouvees.firstNotNullOfOrNull { it.texteOuRien("plainLyrics") }
+    }
+
     private fun paroles(f: Fiche, duree: Int): String? {
         val r = lrclib.json(
             "${adresses.paroles}/get?" + encoder(mapOf("artist_name" to f.dossierArtiste, "track_name" to f.titre, "duration" to duree.toString())),
@@ -272,6 +310,9 @@ class Metadonnees(
 
     private companion object {
         const val COMPILATION = 4
+        const val PAGE = 100
+        /** Pour ce qui change : un artiste sort de nouveaux titres. */
+        const val SEMAINE_MS = 7L * 24 * 3600 * 1000
         const val SCORE_SUR = 0.85
         /** Recueils que MusicBrainz et Deezer rangent parfois parmi les albums. */
         val RECUEIL = Regex("""\b(setlist|playlist|best of|greatest hits)\b""", RegexOption.IGNORE_CASE)

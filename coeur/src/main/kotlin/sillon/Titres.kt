@@ -2,7 +2,7 @@ package sillon
 
 import java.text.Normalizer
 
-internal const val ARTISTE_INCONNU = "Artiste inconnu"
+const val ARTISTE_INCONNU = "Artiste inconnu"
 
 data class TitreArtiste(val titre: String, val artiste: String)
 

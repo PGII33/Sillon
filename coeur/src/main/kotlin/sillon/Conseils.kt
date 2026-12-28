@@ -4,10 +4,12 @@ import kotlinx.serialization.json.*
 import java.io.File
 import kotlin.math.abs
 
+enum class TypeDeSortie(val nom: String) { ALBUM("Album"), EP("EP"), SINGLE("Single") }
+
 /** Un album tel que Deezer le décrit. [vignette] et [pochette] : adresses d'une petite et d'une grande image. */
 data class AlbumConnu(
     val id: String, val titre: String, val artiste: String, val annee: Int? = null, val genre: String? = null,
-    val vignette: String? = null, val pochette: String? = null,
+    val vignette: String? = null, val pochette: String? = null, val type: TypeDeSortie = TypeDeSortie.ALBUM,
 )
 
 /**
@@ -20,7 +22,8 @@ data class Conseil(
 ) {
     /** La même pour deux vidéos du même morceau : une décision vaut pour les deux. */
     val cle: String by lazy {
-        val propre = if (entier) mots("$artiste $titre") else identiteDe(titre, artiste)
+        // Un single porte souvent le nom d'un album.
+        val propre = if (entier) mots("$artiste $titre ${album?.type?.takeIf { it != TypeDeSortie.ALBUM }?.nom.orEmpty()}") else identiteDe(titre, artiste)
         (if (entier) "album " else "morceau ") + propre.ifEmpty { video?.id ?: "${album?.id} $piste $titre" }
     }
     val image: String? get() = album?.vignette ?: video?.let { "https://i.ytimg.com/vi/${it.id}/mqdefault.jpg" }
@@ -37,6 +40,22 @@ data class PisteDAlbum(val conseil: Conseil, val present: File?)
 data class AlbumConseille(val conseil: Conseil, val pistes: List<PisteDAlbum>) {
     val album: AlbumConnu get() = conseil.album!!
     val manquantes: List<Conseil> get() = pistes.filter { it.present == null }.map { it.conseil }
+    val presentes: Int get() = pistes.count { it.present != null }
+    val part: Float get() = if (pistes.isEmpty()) 0f else presentes.toFloat() / pistes.size
+}
+
+/** Façon de trier les albums entamés. */
+enum class TriDAlbums(val nom: String, internal val ordre: Comparator<AlbumConseille>) {
+    COMPLETS("Les plus complets", compareByDescending<AlbumConseille> { it.part }.thenBy { it.manquantes.size }),
+    MANQUES("Le moins de manques", compareBy<AlbumConseille> { it.manquantes.size }.thenByDescending { it.part }),
+    ARTISTE("Artiste", compareBy({ mots(it.album.artiste) }, { it.album.annee ?: 9999 })),
+    RECENTS("Les plus récents", compareByDescending { it.album.annee ?: 0 }),
+}
+fun List<AlbumConseille>.trier(tri: TriDAlbums) = sortedWith(tri.ordre)
+
+/** Un artiste de la bibliothèque et ses sorties : albums, puis EP, puis singles. [sorties] se remplit tant que [enCours] est vrai. */
+data class ArtisteConseille(val nom: String, val sorties: List<AlbumConseille> = emptyList(), val enCours: Boolean = true, val erreur: String? = null, internal val jeton: Any = Any()) {
+    val manquantes: List<Conseil> by lazy { sorties.flatMap { it.manquantes }.distinctBy { it.cle } }
 }
 
 /** Ce que l'utilisateur a répondu à un [Conseil]. Sans réponse, il reste proposé. */
@@ -67,7 +86,7 @@ internal class Decisions(donnees: File) {
         c.album?.let { a ->
             putJsonObject("album") {
                 put("id", a.id); put("titre", a.titre); put("artiste", a.artiste); a.annee?.let { put("annee", it) }; a.genre?.let { put("genre", it) }
-                a.vignette?.let { put("vignette", it) }; a.pochette?.let { put("pochette", it) }
+                a.vignette?.let { put("vignette", it) }; a.pochette?.let { put("pochette", it) }; if (a.type != TypeDeSortie.ALBUM) put("type", a.type.name)
             }
         }
     }
@@ -75,7 +94,7 @@ internal class Decisions(donnees: File) {
     private fun lire(o: JsonObject) = Conseil(
         o.texte("titre")!!, o.texte("artiste")!!, o.texte("duree")!!.toInt(),
         o.objet("video")?.let { Video(it.texte("id")!!, it.texte("titre")!!, it.texte("chaine")!!, it.texte("duree")!!.toInt()) },
-        o.objet("album")?.let { AlbumConnu(it.texte("id")!!, it.texte("titre")!!, it.texte("artiste")!!, it.texte("annee")?.toInt(), it.texte("genre"), it.texte("vignette"), it.texte("pochette")) },
+        o.objet("album")?.let { AlbumConnu(it.texte("id")!!, it.texte("titre")!!, it.texte("artiste")!!, it.texte("annee")?.toInt(), it.texte("genre"), it.texte("vignette"), it.texte("pochette"), it.texte("type")?.let(TypeDeSortie::valueOf) ?: TypeDeSortie.ALBUM) },
         o.texte("piste")?.toInt(), o.texte("entier") == "true",
     )
 }
@@ -120,8 +139,16 @@ internal fun meilleureVideo(c: Conseil, videos: List<Video>): Video? {
 interface ChercheurDAlbums {
     /** L'album et ses pistes. Null s'il est inconnu, ou si ce n'est qu'un single ou une compilation. */
     fun album(artiste: String, titre: String): Pair<AlbumConnu, List<Conseil>>?
+    /** Des albums, EP et singles par nom, les plus pertinents d'abord. */
+    fun chercherAlbums(texte: String): List<AlbumConnu> = emptyList()
+    /** L'album complété, et ses pistes. Null s'il n'existe plus. */
+    fun pistes(album: AlbumConnu): Pair<AlbumConnu, List<Conseil>>? = null
+    /** Tout ce que l'artiste a sorti, sauf les compilations. Null s'il est inconnu. */
+    fun sorties(artiste: String): List<AlbumConnu>? = null
     /** Des morceaux par nom, les plus pertinents d'abord. Leur album n'a ni année, ni genre. */
     fun chercher(texte: String): List<Conseil> = emptyList()
-    /** Métadonnées complètes d'une piste rendue par [album] ou [chercher]. */
+    /** Paroles d'un morceau qui n'est pas dans la bibliothèque. Null s'il n'en a pas. */
+    fun paroles(c: Conseil): String? = null
+    /** Métadonnées complètes d'une piste rendue par [album], [pistes] ou [chercher]. */
     fun fiche(piste: Conseil): Fiche
 }
