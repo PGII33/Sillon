@@ -44,6 +44,10 @@ internal object Icones {
     val Precedent = icone("M18 6v12l-9 -6zM5.5 6v12")
     val Melanger = icone("M4 7h2.5c5 0 5.5 10 10.5 10h3M4 17h2.5c1.6 0 2.8 -1 3.7 -2.4M13.3 9.4c0.9 -1.4 2.1 -2.4 3.7 -2.4h3M17.5 4.5l2.5 2.5l-2.5 2.5M17.5 14.5l2.5 2.5l-2.5 2.5")
     val Paroles = icone("M4 5h16v11h-9l-4 4v-4h-3zM8 9h8M8 12.5h5")
+    val Theme = icone("${ROND}M12 3v18M15.5 5v14")
+    val Trier = icone("M4 7h16M7 12h10M10 17h4")
+    val File = icone("M4 6h16M4 11h16M4 16h9M17 14.5v6l4 -3z")
+    val Artiste = icone("M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0 -8zM4.5 20c0.8 -3.6 3.8 -5 7.5 -5s6.7 1.4 7.5 5")
     val Fermer = icone("M6 6l12 12M18 6l-12 12")
     val EnLecture = icone("M5 14v5M10 8v11M15 11v8M20 5v14")
 

@@ -4,7 +4,7 @@ Application Android et NixOS qui :
 
 1. **récolte** les musiques déposées dans des playlists YouTube, puis retire chaque morceau de la playlist une fois le fichier vérifié et rangé ;
 2. **scanne** une bibliothèque musicale et propose des métadonnées de remplacement (titre, artiste, album, année, piste, genre, pochette, paroles) ;
-3. **conseille** des morceaux absents : les musiques likées sur YouTube et la suite des albums déjà entamés ;
+3. **conseille** des morceaux absents : les musiques likées sur YouTube, la suite des albums déjà entamés, et ce qui manque de chaque artiste ;
 4. **joue** la bibliothèque, y compris en arrière-plan.
 
 État : tout fonctionne sur PC (fenêtre et commande) et dans l'émulateur Android. L'essai sur un vrai téléphone reste à faire.
@@ -17,7 +17,7 @@ nix develop
 
 ## PC
 
-Sur NixOS, avec ce dépôt en entrée du flake (`sillon.url = "git+ssh://git@github.com/PGII33/Sillon"`) :
+Sur NixOS, avec ce dépôt en entrée du flake (`sillon.url = "github:PGII33/Sillon"`) :
 
 ```nix
 imports = [ inputs.sillon.nixosModules.default ];
@@ -48,11 +48,24 @@ sillon ranger                  # Artiste/Album/01 Titre, une fois les étiquette
 sillon conseils                # likes et albums à compléter, numérotés
 sillon conseils --telecharger <n°>   # aussi --ignorer, --plus-tard, --reproposer
 sillon annuler                 # rend un fichier à l’octet près, pendant 90 jours
+sillon maj                     # aussi --revenir, à la version du système
+```
+
+### Mises à jour
+
+L'appli se met à jour seule depuis GitHub, sans mot de passe : voir [la décision 0011](docs/adr/0011-mises-a-jour-depuis-github.md). Pour en publier une, augmenter `version.txt` ; elle sort à la fusion sur `main`.
+
+Une seule fois, créer la clé qui signe les APK et la confier à GitHub. Garder `sillon.jks` et son mot de passe en lieu sûr, hors du dépôt :
+
+```sh
+nix develop -c keytool -genkeypair -keystore ~/sillon.jks -alias sillon -keyalg RSA -keysize 4096 -validity 20000 -dname CN=Sillon
+base64 -w0 ~/sillon.jks | gh secret set SILLON_CLE
+gh secret set SILLON_CLE_MOT_DE_PASSE
 ```
 
 ## Android
 
-Android 10 ou plus récent. `./gradlew :android:assembleDebug` produit `android/build/outputs/apk/debug/android-arm64-v8a-debug.apk`, à installer sur le téléphone. L'écran Récolte guide la première utilisation : le même `client_secret.json` que sur PC, la connexion Google, l'accès aux fichiers et le choix des playlists. La clé AcoustID s'ajoute dans les réglages, derrière l'icône en haut à droite.
+Android 10 ou plus récent. Installer `sillon-…-arm64-v8a.apk` depuis la dernière [version publiée](https://github.com/PGII33/Sillon/releases). Les suivantes s'installent seules. `./gradlew :android:assembleDebug` produit une version de développement, qui ne se met pas à jour. L'écran Récolte guide la première utilisation : le même `client_secret.json` que sur PC, la connexion Google, l'accès aux fichiers et le choix des playlists. La clé AcoustID s'ajoute dans les réglages, derrière l'icône en haut à droite.
 
 ## Projet
 

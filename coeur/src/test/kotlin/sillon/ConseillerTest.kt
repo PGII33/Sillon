@@ -56,9 +56,14 @@ class ConseillerTest {
     private val discovery = AlbumConnu("1", "Discovery", "Daft Punk", 2001, "Electro")
     private val pistes = listOf("One More Time", "Aerodynamic", "Digital Love").mapIndexed { i, t -> Conseil(t, "Daft Punk", 300 + i, album = discovery, piste = i + 1) }
     private var panne = false
+    private val inedit = Conseil("Musique", "Daft Punk", 400, album = AlbumConnu("9", "Musique", "Daft Punk", 2006, type = TypeDeSortie.SINGLE), piste = 1)
     private val albums = object : ChercheurDAlbums {
         override fun album(artiste: String, titre: String) = if (panne) throw ServiceIndisponible("Deezer ne répond pas") else (discovery to pistes).takeIf { titre == "Discovery" }
         override fun chercher(texte: String) = if (panne) throw ServiceIndisponible("Deezer ne répond pas") else pistes.filter { mots(texte) in mots(it.titre) }
+        override fun chercherAlbums(texte: String) = if (panne) throw ServiceIndisponible("Deezer ne répond pas") else listOf(discovery).filter { mots(texte) in mots(it.titre) }
+        override fun pistes(album: AlbumConnu) = when (album.id) { "1" -> discovery to pistes; "8" -> album to listOf(pistes[2].copy(album = album)); "9" -> inedit.album!! to listOf(inedit); else -> null }
+        override fun sorties(artiste: String) = listOf(discovery, AlbumConnu("8", "Digital Love", "Daft Punk", 2001, type = TypeDeSortie.SINGLE), inedit.album!!).takeIf { artiste == "Daft Punk" }
+        override fun paroles(c: Conseil) = "[00:01.00] la".takeIf { c.titre == "Aerodynamic" }
         override fun fiche(piste: Conseil) = Fiche(piste.titre, piste.artiste, discovery.artiste, discovery.titre, discovery.annee, piste.piste)
     }
 
@@ -111,6 +116,43 @@ class ConseillerTest {
         panne = true; c.chercherMusique("love")
         assertEquals(2, c.suivi.value.trouvailles!!.videos.size, "YouTube suffit"); assertEquals(1, c.suivi.value.trouvailles!!.erreurs.size)
         c.oublierRecherche(); assertNull(c.suivi.value.trouvailles)
+    }
+
+    @Test fun `un album trouvé par son nom se télécharge en entier`() {
+        morceau("d.mp3", "One More Time", "Daft Punk"); catalogue.relire()
+        surYoutube += listOf(Video("aero", "Aerodynamic", "Daft Punk - Topic", 301), Video("love", "Digital Love", "Daft Punk - Topic", 302))
+        val c = conseiller(); c.chercherMusique("discovery")
+        val album = c.suivi.value.trouvailles!!.albums.single()
+        assertTrue(album.entier); assertNull(c.suivi.value.album(album.cle), "ses pistes ne se cherchent que sur demande")
+        assertTrue(c.charger(album)); assertEquals(2, c.suivi.value.album(album.cle)!!.manquantes.size); assertEquals(emptySet(), c.suivi.value.charges)
+        c.obtenir(album)
+        assertEquals(listOf("Daft Punk/Discovery/02 Aerodynamic.opus", "Daft Punk/Discovery/03 Digital Love.opus", "d.mp3"), fichiers())
+        c.chercher(); assertEquals(emptyList(), c.suivi.value.album(album.cle)!!.manquantes)
+        assertFalse(c.charger(Conseil.de(AlbumConnu("0", "Effacé", "X"))))
+    }
+
+    @Test fun `un artiste montre ses singles inédits, pas ceux d'un album`() {
+        morceau("d.mp3", "One More Time", "Daft Punk", "Discovery"); catalogue.relire()
+        val c = conseiller(); c.ouvrirArtiste("Daft Punk")
+        val a = c.suivi.value.artiste!!
+        assertFalse(a.enCours); assertNull(a.erreur); assertEquals(listOf("Discovery", "Musique"), a.sorties.map { it.album.titre })
+        assertEquals(listOf("Aerodynamic", "Digital Love", "Musique"), a.manquantes.map { it.titre })
+        surYoutube += Video("musique", "Musique", "Daft Punk - Topic", 400); c.obtenir(a.sorties[1].conseil)
+        assertEquals(listOf("musique"), telecharges.toList())
+        c.decider(a.sorties[1].conseil, Choix.PLUS_TARD)
+        assertEquals(a.sorties[1].conseil, conseiller().apply { relireDecisions() }.suivi.value.ranges(Choix.PLUS_TARD).single(), "un single reste un single")
+        c.ouvrirArtiste("Personne"); assertNotNull(c.suivi.value.artiste!!.erreur)
+    }
+
+    @Test fun `les albums se trient, le plus complet d'abord`() {
+        fun album(nom: String, la: Int, total: Int, annee: Int) = AlbumConnu(nom, nom, nom, annee).let { a -> AlbumConseille(Conseil.de(a), List(total) { PisteDAlbum(pistes[0], if (it < la) musique else null) }) }
+        val tous = listOf(album("a", 1, 2, 2020), album("b", 9, 12, 2010), album("c", 1, 12, 2022))
+        fun ordre(t: TriDAlbums) = tous.trier(t).joinToString("") { it.album.titre }
+        assertEquals("bac", ordre(TriDAlbums.COMPLETS)); assertEquals("abc", ordre(TriDAlbums.MANQUES)); assertEquals("abc", ordre(TriDAlbums.ARTISTE)); assertEquals("cab", ordre(TriDAlbums.RECENTS))
+    }
+
+    @Test fun `un essai a ses paroles`() {
+        val c = conseiller(); assertTrue(c.paroles(pistes[1])!!.calees); assertNull(c.paroles(pistes[0]))
     }
 
     @Test fun `la bibliothèque se parcourt par artiste, album et genre`() {

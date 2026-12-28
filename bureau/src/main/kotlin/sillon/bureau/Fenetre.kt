@@ -1,7 +1,13 @@
 package sillon.bureau
 
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
@@ -12,6 +18,7 @@ import androidx.compose.ui.window.singleWindowApplication
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.FilterMipmap
@@ -22,6 +29,8 @@ import sillon.*
 import sillon.ui.App
 import sillon.ui.Plateforme
 import sillon.ui.Vue
+import sillon.ui.raccourci
+import java.awt.Dimension
 import java.io.File
 import javax.swing.JFileChooser
 import javax.swing.UIManager
@@ -32,7 +41,7 @@ internal val ROBOTO = FontFamily(
     Font("polices/Roboto-Regular.ttf", FontWeight.Normal), Font("polices/Roboto-Medium.ttf", FontWeight.Medium), Font("polices/Roboto-Bold.ttf", FontWeight.Bold),
 )
 
-internal class Bureau(private val atelier: Atelier, override val lecteur: Lecteur) : Plateforme {
+internal class Bureau(private val atelier: Atelier, override val lecteur: Lecteur, override val misesAJour: MisesAJour? = null) : Plateforme {
     override val accesFichiers = MutableStateFlow(true)
     override fun demanderAcces() {}
     override fun recolter(toutReessayer: Boolean) { thread(name = "récolte") { atelier.recolter(toutReessayer = toutReessayer) } }
@@ -67,6 +76,12 @@ internal fun ouvrirFenetre(espace: Espace) {
         override val audio = Ffmpeg()
     }
     val atelier = Atelier(espace, outils)
-    val vue = Vue(espace, atelier, Etabli(espace, outils), Conseiller(espace, outils, Catalogue(espace, outils)), Bureau(atelier, LecteurPc()))
-    singleWindowApplication(WindowState(size = DpSize(1040.dp, 760.dp)), title = "Sillon") { App(vue, ROBOTO) }
+    val vue = Vue(espace, atelier, Etabli(espace, outils), Conseiller(espace, outils, Catalogue(espace, outils)), Bureau(atelier, LecteurPc(), VersionsNix.duPaquet(espace.donnees)?.let { it.oublier(Version.ACTUELLE); MisesAJour(it) }))
+    singleWindowApplication(WindowState(size = DpSize(1240.dp, 800.dp)), title = "Sillon", onKeyEvent = vue::raccourci) {
+        LaunchedEffect(Unit) { window.minimumSize = Dimension(360, 480) }
+        val devant = LocalWindowInfo.current.isWindowFocused
+        // Le bureau change parfois de thème avec l'heure : on relit quand la fenêtre revient.
+        val sombre by produceState<Boolean?>(remember { themeSombre() }, devant) { value = withContext(Dispatchers.IO) { themeSombre() } }
+        App(vue, ROBOTO, sombre ?: isSystemInDarkTheme())
+    }
 }

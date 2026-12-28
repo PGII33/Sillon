@@ -1,19 +1,13 @@
 package sillon.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import sillon.*
 import java.time.LocalDate
@@ -28,7 +22,7 @@ internal fun EcranRecolte(vue: Vue, m: PaddingValues) {
     val acces by vue.plateforme.accesFichiers.collectAsState()
     val recoltes = vue.recoltes ?: return
     val pret = vue.connecte && acces && vue.bibliotheque != null && vue.sources.isNotEmpty()
-    if (!pret && !suivi.enCours && recoltes.none { it.sorts.isNotEmpty() }) return Grille(m, colonnes = false) { item { Preparatifs(vue, acces) } }
+    if (!pret && !suivi.enCours && recoltes.none { it.sorts.isNotEmpty() }) return Grille(m, Colonnes.UNE) { item { Preparatifs(vue, acces) } }
 
     val derniere = recoltes.firstOrNull { !it.choisie }
     val telecharge by vue.conseiller.suivi.collectAsState()
@@ -44,6 +38,9 @@ internal fun EcranRecolte(vue: Vue, m: PaddingValues) {
 
     fun ecouter(a: Arrivee) = vue.ecouterFichiers(arrivees.map { it.morceau.fichier }, a.morceau.fichier)
 
+    val format = LocalFormat.current
+    // Deux rangées entières sur grand écran.
+    val enTete = if (format.large) format.colonnes * 2 else EN_TETE
     Grille(m) {
         bande("bilan") {
             when {
@@ -57,8 +54,9 @@ internal fun EcranRecolte(vue: Vue, m: PaddingValues) {
         if (arrivees.isNotEmpty()) {
             bande("nouveaux") { Titre("Nouveaux") }
             bande("pochettes") {
-                LazyRow(Modifier.deborder(marge), contentPadding = PaddingValues(horizontal = marge), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(arrivees.take(EN_TETE), { it.morceau.fichier.path }) { a -> Vignette(vue, a, aCompleter(a)) { ecouter(a) } }
+                Vignettes(arrivees.take(enTete), rangees = 2) { a, taille ->
+                    val nom = vue.nom(a.morceau.fichier)
+                    Vignette(nom.titre, nom.dossier, taille, { ecouter(a) }, etiquette = if (aCompleter(a)) "À compléter" else null, action = "Écouter") { Pochette(vue, a.morceau.fichier, it) }
                 }
             }
         }
@@ -77,27 +75,13 @@ internal fun EcranRecolte(vue: Vue, m: PaddingValues) {
             }
         }
         val premier = arrivees.firstOrNull()?.jour
-        arrivees.drop(EN_TETE).groupBy { it.jour }.forEach { (jour, liste) ->
+        arrivees.drop(enTete).groupBy { it.jour }.forEach { (jour, liste) ->
             bande(jour.toString()) { Titre(if (jour == premier) "Aussi arrivés" else jour.enMots()) }
             items(liste, { it.morceau.fichier.path }) { a ->
                 val nom = vue.nom(a.morceau.fichier)
                 Ligne(nom.titre, nom.dossier, ouvrir = { ecouter(a) }, debut = { Pochette(vue, a.morceau.fichier, 48.dp) }, fin = { if (aCompleter(a)) Etiquette("À compléter") })
             }
         }
-    }
-}
-
-@Composable
-private fun Vignette(vue: Vue, a: Arrivee, aCompleter: Boolean, ecouter: () -> Unit) {
-    val taille = if (LocalLarge.current) 160.dp else 136.dp
-    val nom = vue.nom(a.morceau.fichier)
-    Column(Modifier.width(taille).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Écouter", role = Role.Button, onClick = ecouter)) {
-        Box {
-            Pochette(vue, a.morceau.fichier, taille)
-            if (aCompleter) Etiquette("À compléter", Modifier.align(Alignment.BottomStart).padding(8.dp))
-        }
-        Text(nom.titre, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Discret(nom.dossier ?: "", lignes = 1)
     }
 }
 

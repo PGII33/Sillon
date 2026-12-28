@@ -155,7 +155,7 @@ private fun Examen(vue: Vue, p: Proposition, liste: List<Proposition>, libre: Bo
 
     val clavier = remember { FocusRequester() }
     LaunchedEffect(Unit) { clavier.requestFocus() }
-    val large = LocalLarge.current
+    val large = LocalFormat.current.large
     Column(
         Modifier.fillMaxSize().focusRequester(clavier).focusable().onKeyEvent {
             // Une touche tenue enfoncée ne doit pas valider toute la liste : on agit quand elle est relâchée.
@@ -173,7 +173,7 @@ private fun Examen(vue: Vue, p: Proposition, liste: List<Proposition>, libre: Bo
     ) {
         val entete = @Composable { modifier: Modifier -> Apercu(vue, p, choisis, modifier) }
         val champs = @Composable { modifier: Modifier, avecEntete: Boolean ->
-            LazyColumn(modifier, contentPadding = PaddingValues(horizontal = if (large) 24.dp else 16.dp, vertical = 8.dp)) {
+            LazyColumn(modifier, contentPadding = PaddingValues(start = if (large) 32.dp else marge, end = marge, top = 8.dp, bottom = 8.dp)) {
                 if (avecEntete) item { entete(Modifier.fillMaxWidth().padding(bottom = 12.dp)) }
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -189,18 +189,18 @@ private fun Examen(vue: Vue, p: Proposition, liste: List<Proposition>, libre: Bo
                 items(p.changements, { it.champ }) { c -> LigneChangement(vue, c, c in choisis) { choisis = if (it) choisis + c else choisis - c } }
             }
         }
-        if (large) Row(Modifier.weight(1f).widthIn(max = 1160.dp).align(Alignment.CenterHorizontally)) {
-            entete(Modifier.width(296.dp).padding(start = 24.dp, top = 8.dp)); champs(Modifier.weight(1f), false)
+        if (large) Row(Modifier.weight(1f)) {
+            entete(Modifier.padding(start = marge, top = 8.dp).width(if (LocalFormat.current.tableau) 272.dp else 200.dp)); champs(Modifier.weight(1f), false)
         } else champs(Modifier.weight(1f), true)
 
         Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-            val bas = Modifier.fillMaxWidth().padding(bottom = m.calculateBottomPadding()).padding(horizontal = if (large) 24.dp else 16.dp, vertical = 12.dp)
+            val bas = Modifier.fillMaxWidth().padding(bottom = m.calculateBottomPadding()).padding(horizontal = marge, vertical = 12.dp)
             val principal = @Composable { modifier: Modifier ->
                 if (p.cible != null) Button({ vue.retour(); vue.ouvrir(Ecran.Reparations) }, modifier) { Text("Voir les réparations") }
                 else Button(::appliquer, modifier, enabled = applicable) { Text("Appliquer") }
             }
             if (large) Row(bas, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                Discret("Entrée : appliquer   → : plus tard   ← : précédent   Suppr : ne rien changer", Modifier.weight(1f))
+                Discret(if (LocalFormat.current.tableau) "Entrée : appliquer   → : plus tard   ← : précédent   Suppr : ne rien changer" else "", Modifier.weight(1f))
                 TextButton(::ecarter, enabled = libre) { Text("Ne rien changer") }
                 BoutonSecondaire(::suivant) { Text("Plus tard") }
                 principal(Modifier)
@@ -218,12 +218,12 @@ private fun Examen(vue: Vue, p: Proposition, liste: List<Proposition>, libre: Bo
 /** Le morceau tel qu'il sera avec ce qui est coché : il change à chaque case. */
 @Composable
 private fun Apercu(vue: Vue, p: Proposition, choisis: Set<Changement>, modifier: Modifier) {
-    val large = LocalLarge.current
+    val large = LocalFormat.current.large
     fun valeur(champ: Champ) = p.changements.find { it.champ == champ }?.let { if (it in choisis) it.apres else it.avant }
     val image = remember(p) { vue.image(p) }
     val proposee = choisis.any { it.champ == Champ.POCHETTE }
     Column(modifier, horizontalAlignment = if (large) Alignment.Start else Alignment.CenterHorizontally) {
-        Pochette(vue, p.fichier, if (large) 272.dp else 200.dp, image = image.takeIf { proposee }, decrite = if (proposee) "Pochette proposée" else "Pochette actuelle")
+        Pochette(vue, p.fichier, if (LocalFormat.current.tableau) 272.dp else 200.dp, image = image.takeIf { proposee }, decrite = if (proposee) "Pochette proposée" else "Pochette actuelle")
         val aligne = if (large) TextAlign.Start else TextAlign.Center
         Text(valeur(Champ.TITRE) ?: vue.nom(p.fichier).titre, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleLarge, textAlign = aligne, maxLines = 3, overflow = TextOverflow.Ellipsis)
         listOfNotNull(valeur(Champ.ARTISTE), valeur(Champ.ALBUM), valeur(Champ.ANNEE)).takeIf { it.isNotEmpty() }?.let {
@@ -236,7 +236,7 @@ private fun Apercu(vue: Vue, p: Proposition, choisis: Set<Changement>, modifier:
 /** L'avant et l'après sur la même ligne quand la place le permet, l'un sous l'autre sinon. */
 @Composable
 private fun LigneChangement(vue: Vue, c: Changement, coche: Boolean, changer: (Boolean) -> Unit) {
-    val large = LocalLarge.current
+    val large = LocalFormat.current.tableau
     val valeur = if (c.champ == Champ.PAROLES) c.apres.replace(Regex("""\[[\d:.]+]\s*"""), "").trim() else c.apres
     // La pochette proposée se montre même décochée : il faut la voir pour choisir.
     val apres = @Composable { modifier: Modifier ->

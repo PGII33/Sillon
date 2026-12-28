@@ -1,17 +1,22 @@
 package sillon.android
 
 import android.Manifest
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.CompletableDeferred
+import sillon.ThemeVoulu
 import sillon.ui.App
 import java.io.File
 
@@ -26,10 +31,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             BackHandler(enabled = app.vue.peutRevenir) { app.vue.retour() }
+            val sombre = when (app.vue.reglages.theme) { ThemeVoulu.SYSTEME -> isSystemInDarkTheme(); ThemeVoulu.CLAIR -> false; ThemeVoulu.SOMBRE -> true }
+            // Les icônes du système restent lisibles sur le thème choisi.
+            LaunchedEffect(sombre) { SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { sombre }.let { enableEdgeToEdge(it, it) } }
             App(app.vue)
         }
     }
 
+    override fun onStart() { super.onStart(); app.ecranVisible = true }
+    override fun onStop() { super.onStop(); if (!isChangingConfigurations) { app.ecranVisible = false; if (choix == null) app.installerEnPartant() } }
     override fun onResume() { super.onResume(); app.ecran = this; app.relireAcces() }
     override fun onDestroy() { if (app.ecran === this) app.ecran = null; super.onDestroy() }
 

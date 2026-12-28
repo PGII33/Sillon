@@ -27,6 +27,8 @@ interface Plateforme {
     /** Null si le système ne propose pas de récolte quotidienne ici. */
     val programmerQuotidienne: ((Boolean) -> Unit)?
     val lecteur: Lecteur
+    /** Null si cette installation ne se met pas à jour elle-même. */
+    val misesAJour: MisesAJour?
 }
 
 enum class Onglet(val titre: String) { Recolte("Récolte"), Conseils("Conseillés"), Ecouter("Écouter"), Verifier("À vérifier"), Bibliotheque("Bibliothèque") }
@@ -35,11 +37,11 @@ enum class Onglet(val titre: String) { Recolte("Récolte"), Conseils("Conseillé
 enum class Ecran(val titre: String) {
     Reglages("Réglages"), Playlists("Playlists à vider"), Historique("Historique des retraits"), Examen("Vérification"), Reparations("Extensions à réparer"),
     Doublons("Doublons"), Rangements("Rangement"), Retouches("Modifications faites"), Exclusions("Dossiers ignorés"),
-    Lecture("Lecture"), Paroles("Paroles"), Album("Album"), Groupe("Morceaux"),
+    Lecture("Lecture"), Paroles("Paroles"), Album("Album"), Artiste("Artiste"), Groupe("Morceaux"),
 }
 
 /** Listes de l'onglet Conseillés. */
-enum class Rayon(val titre: String) { Aimees("Likés"), Albums("Albums"), PlusTard("Plus tard"), Ignores("Ignorés") }
+enum class Rayon(val titre: String) { Aimees("Likés"), Albums("Albums"), Artistes("Artistes"), PlusTard("Plus tard"), Ignores("Ignorés") }
 
 /** État de l'interface. Vit aussi longtemps que l'appli, pas seulement que la fenêtre. */
 class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val conseiller: Conseiller, val plateforme: Plateforme) {
@@ -57,6 +59,8 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val cons
     fun ouvrir(e: Ecran) { val i = pile.indexOf(e); if (i < 0) pile += e else pile.removeRange(i + 1, pile.size) }
     val peutRevenir: Boolean get() = pile.isNotEmpty() || onglet != Onglet.Recolte
     fun retour() { if (pile.isNotEmpty()) pile.removeAt(pile.lastIndex) else onglet = Onglet.Recolte }
+    /** Échange l'écran ouvert contre un autre, sans rien ajouter au retour. */
+    fun remplacer(e: Ecran) { if (pile.isNotEmpty()) pile[pile.lastIndex] = e else pile += e }
     fun examiner(p: Proposition) { examinee = p.fichier; ouvrir(Ecran.Examen) }
 
     val pochettes = Pochettes(etabli::pochette, espace::image, plateforme::decoder)
@@ -88,7 +92,10 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val cons
     /** Dossiers de premier niveau de la bibliothèque. */
     var dossiers by mutableStateOf(emptyList<String>()); private set
 
-    init { relire() }
+    init {
+        relire()
+        plateforme.misesAJour?.let { m -> portee.launch { while (true) { if (reglages.majSeule) aCote { m.chercher(seule = true) }; delay(6 * 3_600_000L) } } }
+    }
 
     fun relire() {
         client = espace.clientPresent
@@ -237,7 +244,9 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val cons
 
     private var dernieresParoles: Pair<File, Paroles?>? = null
     suspend fun paroles(m: Morceau): Paroles? = dernieresParoles?.takeIf { it.first == m.fichier }?.second
-        ?: aCote { runCatching { etabli.paroles(m.fichier) }.getOrNull() }.also { dernieresParoles = m.fichier to it }
+        ?: try { aCote { m.conseil?.let(conseiller::paroles) ?: if (m.conseil == null) etabli.paroles(m.fichier) else null }.also { dernieresParoles = m.fichier to it } }
+        // Une panne passagère ne vaut pas « pas de paroles » : on redemandera.
+        catch (_: java.io.IOException) { null } catch (_: IllegalArgumentException) { null }
 
     /** Les étiquettes se lisent en fond ; une panne n'enlève que les détails, pas les morceaux. */
     fun relireCatalogue() { portee.launch { try { aCote { catalogue.relire() } } catch (e: java.io.IOException) { erreur = expliquer(e) } } }
@@ -254,9 +263,20 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val cons
     // ---- Conseils
 
     var rayon by mutableStateOf(Rayon.Aimees)
-    /** [Conseil.cle] de l'album ouvert, dans [Ecran.Album]. */
-    var album by mutableStateOf<String?>(null); private set
-    fun ouvrirAlbum(c: Conseil) { album = c.cle; ouvrir(Ecran.Album) }
+    var tri by mutableStateOf(TriDAlbums.COMPLETS)
+    /** Artistes par ordre alphabétique, sinon ceux dont on a le plus de morceaux d'abord. */
+    var artistesParNom by mutableStateOf(false)
+    /** Ce que montre [Ecran.Album]. */
+    var album by mutableStateOf<Conseil?>(null); private set
+    fun ouvrirAlbum(c: Conseil) { album = c; ouvrir(Ecran.Album) }
+    fun chargerAlbum(c: Conseil) { portee.launch { try { aCote { conseiller.charger(c) } } catch (e: java.io.IOException) { erreur = expliquer(e) } } }
+    private var recherchesDArtiste: Job? = null
+    /** Tout ce qu'un artiste de la bibliothèque a sorti, dans [Ecran.Artiste]. */
+    fun ouvrirArtiste(nom: String) {
+        ouvrir(Ecran.Artiste)
+        recherchesDArtiste?.cancel()
+        recherchesDArtiste = portee.launch { runInterruptible(Dispatchers.IO) { conseiller.ouvrirArtiste(nom) } }
+    }
 
     private val tourConseils = Mutex()
     fun chercherConseils(force: Boolean = false) {
@@ -301,6 +321,22 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val cons
         espace.reglages = r
         relire()
     }
+
+    // ---- Mises à jour
+
+    /** Version que l'utilisateur ne veut pas voir rappelée pour l'instant. */
+    var majPlusTard by mutableStateOf<Version?>(null)
+    fun chercherMaj() { plateforme.misesAJour?.let { m -> portee.launch { aCote { m.chercher(seule = false) } } } }
+    fun installerMaj() { plateforme.misesAJour?.let { m -> portee.launch { aCote { m.installer() } } } }
+    /** Rien ne serait coupé si l'appli s'arrêtait maintenant. */
+    val calme: Boolean get() = travail?.isActive != true && !atelier.suivi.value.enCours && etabli.suivi.value.travail == null && !ecritEnFond && conseiller.suivi.value.let { it.enCours.isEmpty() && it.essai == null }
+
+    // ---- Clavier
+
+    /** Un champ de texte a la main. */
+    var ecrit by mutableStateOf(false)
+    /** Le champ de recherche doit prendre la main. */
+    var viserRecherche by mutableStateOf(false)
 
     fun choisirCle(cle: String) = agir(null) { aCote { espace.choisirCleAcoustId(cle) } }
 

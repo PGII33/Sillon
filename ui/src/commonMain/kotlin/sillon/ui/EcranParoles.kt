@@ -27,10 +27,10 @@ internal fun EcranParoles(vue: Vue, m: PaddingValues) {
     val e by vue.lecteur.etat.collectAsState()
     val x = e.courant
     val lues by produceState<Pair<Morceau, Paroles?>?>(null, x?.fichier) { value = null; value = x?.let { it to vue.paroles(it) } }
-    if (x == null || lues != null && lues!!.second == null) return Grille(m, colonnes = false) {
-        item { if (x == null) Vide(Icones.Paroles, "Rien en lecture", "Les paroles du morceau en cours apparaîtront ici.") else Vide(Icones.Paroles, "Pas de paroles", "« ${x.titre} » n'en a pas dans ses étiquettes. Un scan peut en trouver.") }
+    if (x == null || lues != null && lues!!.second == null) return Grille(m, Colonnes.UNE) {
+        item { if (x == null) Vide(Icones.Paroles, "Rien en lecture", "Les paroles du morceau en cours apparaîtront ici.") else Vide(Icones.Paroles, "Pas de paroles", if (x.conseil != null) "Aucune n'a été trouvée pour « ${x.titre} »." else "« ${x.titre} » n'en a pas dans ses étiquettes. Un scan peut en trouver.") }
     }
-    val paroles = lues?.takeIf { it.first.fichier == x.fichier }?.second ?: return
+    val paroles = lues?.takeIf { it.first.fichier == x.fichier }?.second ?: return Grille(m, Colonnes.UNE) { item { LinearProgressIndicator(Modifier.fillMaxWidth()) } }
     key(x.fichier) { if (paroles.calees) Calees(vue, paroles, m) else Simples(paroles, m) }
 }
 
@@ -75,6 +75,7 @@ private fun Calees(vue: Vue, p: Paroles, m: PaddingValues) {
                 )
             }
         }
+        Ascenseur(liste, Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp).padding(end = 2.dp))
         if (!suivre) Button({ suivre = true }, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)) { Text("Suivre la lecture") }
     }
 }

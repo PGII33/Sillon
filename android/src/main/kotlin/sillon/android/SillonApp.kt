@@ -33,9 +33,17 @@ class SillonApp : Application(), Plateforme {
     val etabli by lazy { Etabli(espace, outils) }
     val conseiller by lazy { Conseiller(espace, outils, Catalogue(espace, outils)) }
     override val lecteur by lazy { LecteurAndroid(this) }
+    override val misesAJour by lazy { VersionsAndroid.pour(this)?.let(::MisesAJour) }
     val vue by lazy { Vue(espace, atelier, etabli, conseiller, this) }
     /** L'écran visible, seul capable d'ouvrir un sélecteur de fichiers. */
     var ecran: MainActivity? = null
+    var ecranVisible = false
+
+    /** Quand on quitte l'appli et que rien ne tourne, une version prête s'installe sans déranger. */
+    fun installerEnPartant() {
+        val m = misesAJour ?: return
+        if (m.suivi.value.prete && vue.reglages.majSeule && vue.calme && !lecteur.etat.value.joue && VersionsAndroid.discrete(this)) vue.installerMaj()
+    }
 
     // ---- Fichiers
 

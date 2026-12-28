@@ -23,18 +23,20 @@ internal class ServiceWeb(
     private var prochaine = 0L
     private var pannes = 0
 
-    /** Réponse JSON, ou null si le service ne connaît pas la ressource. [cle] identifie la requête dans le cache. */
-    fun json(url: String, formulaire: Map<String, String>? = null, cle: String = url): JsonObject? {
+    /** Réponse JSON, ou null si le service ne connaît pas la ressource. [cle] identifie la requête dans le cache, gardée [conservationMs]. Une liste seule est rendue sous « data ». */
+    fun json(url: String, formulaire: Map<String, String>? = null, cle: String = url, conservationMs: Long = CONSERVATION_MS): JsonObject? {
         val garde = File(cache, empreinteTexte("$nom $cle".toByteArray()) + ".json")
-        if (garde.exists() && System.currentTimeMillis() - garde.lastModified() < CONSERVATION_MS)
-            runCatching { return garde.readText().takeIf { it.isNotEmpty() }?.let { Json.parseToJsonElement(it).jsonObject } }
+        if (garde.exists() && System.currentTimeMillis() - garde.lastModified() < conservationMs)
+            runCatching { return garde.readText().takeIf { it.isNotEmpty() }?.let(::objet) }
         val reponse = demander(url, formulaire)
         if (reponse.code == 404) { ecrire(garde, ""); return null }
-        val json = runCatching { reponse.json }.getOrNull() ?: throw ServiceIndisponible("$nom a répondu ${reponse.code}")
+        val json = runCatching { objet(reponse.corps) }.getOrNull() ?: throw ServiceIndisponible("$nom a répondu ${reponse.code}")
         // Une erreur n'est jamais gardée : elle peut être passagère.
         if (reponse.code == 200 && "error" !in json) ecrire(garde, reponse.corps)
         return json
     }
+
+    private fun objet(corps: String) = Json.parseToJsonElement(corps).let { if (it is JsonArray) buildJsonObject { put("data", it) } else it.jsonObject }
 
     fun image(url: String): ByteArray? = demander(url, null).takeIf { it.code == 200 }?.octets
 

@@ -224,4 +224,35 @@ class MetadonneesTest {
             assertEquals(Fiche("Shonen", "Orelsan", "Orelsan", "Civilisation", 2021, 1, "Rap"), m.fiche(m.album("Orelsan", "Civilisation")!!.second.single()))
         }
     }
+
+    @Test fun `un artiste donne ses sorties, albums puis EP puis singles`() {
+        FauxServeur { chemin, _, _ ->
+            fun a(id: Int, titre: String, type: String, date: String) = """{"id":$id,"title":"$titre","record_type":"$type","release_date":"$date","cover_medium":"m"}"""
+            when (chemin) {
+                "/search/artist" -> 200 to """{"data":[{"id":1,"name":"Orelsan Tribute","nb_fan":9999},{"id":2,"name":"OrelSan","nb_fan":3},{"id":3,"name":"Orelsan","nb_fan":900}]}"""
+                "/artist/3/albums" -> 200 to """{"data":[${a(5, "Zone", "single", "2010-01-01")},${a(6, "Best", "compile", "2015-01-01")},${a(7, "Civilisation", "album", "2021-11-19")},${a(8, "Perdu", "album", "2009-02-16")},${a(9, "Petit", "ep", "2022-01-01")}]}"""
+                "/search/album" -> 200 to """{"data":[{"id":7,"title":"Civilisation","record_type":"album","artist":{"name":"Orelsan"}}]}"""
+                else -> 404 to "{}"
+            }
+        }.use {
+            val m = Metadonnees(File(racine, "cache"), null, Adresses(deezer = it.url, paroles = it.url), accelerer = true)
+            assertEquals(listOf("Perdu", "Civilisation", "Petit", "Zone"), m.sorties("orelsan")!!.map { a -> a.titre })
+            assertEquals(TypeDeSortie.EP, m.sorties("orelsan")!![2].type); assertNull(m.sorties("Inconnu"))
+            assertEquals(listOf(AlbumConnu("7", "Civilisation", "Orelsan")), m.chercherAlbums("civi"))
+        }
+    }
+
+    @Test fun `les paroles d'un essai ne sont calées que si la durée est la bonne`() {
+        FauxServeur { chemin, p, _ ->
+            when {
+                chemin == "/get" && p["duration"] == "100" -> 200 to """{"syncedLyrics":"[00:01.00] exact"}"""
+                chemin == "/search" -> 200 to """[{"trackName":"Autre","artistName":"A","duration":200,"plainLyrics":"faux"},{"trackName":"Un","artistName":"A","duration":200.5,"plainLyrics":"texte","syncedLyrics":"[00:01.00] calé"}]"""
+                else -> 404 to "{}"
+            }
+        }.use {
+            val m = Metadonnees(File(racine, "cache"), null, Adresses(deezer = it.url, paroles = it.url), accelerer = true)
+            fun de(duree: Int, titre: String = "Un (Clip)") = m.paroles(Conseil(titre, "A feat. B", duree))
+            assertEquals("[00:01.00] exact", de(100)); assertEquals("[00:01.00] calé", de(201)); assertEquals("texte", de(240)); assertNull(de(200, "Deux"))
+        }
+    }
 }

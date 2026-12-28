@@ -2,15 +2,11 @@ package sillon.ui
 
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-
-/** Vrai quand la place permet une barre latérale et des colonnes. */
-internal val LocalLarge = staticCompositionLocalOf { false }
 
 /** [tertiary] : ce qui demande un coup d'œil sans être un échec, comme un morceau à compléter. */
 private val CLAIR = lightColorScheme(

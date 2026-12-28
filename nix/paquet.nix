@@ -13,11 +13,16 @@
   yt-dlp,
   ffmpeg-headless,
   deno,
+  gitMinimal,
   xdg-utils,
   libsFenetre,
 }:
 
 let
+  version = lib.fileContents ../version.txt;
+  # Même version en un seul nombre, comme versionCode sur Android : le lanceur compare sans programme.
+  code = v: lib.foldl (n: p: n * 1000 + lib.toInt p) 0 (lib.splitVersion v);
+
   # Seulement ce que Sillon utilise (liste donnée par jdeps, plus le chiffrement des connexions HTTPS) : 92 Mo au lieu de 573.
   jre = jre_minimal.override {
     jdk = jdk21;
@@ -27,7 +32,7 @@ let
   # À part, pour qu'une mise à jour de yt-dlp ne recompile pas Sillon.
   jars = stdenv.mkDerivation (finalAttrs: {
     pname = "sillon-jars";
-    version = "0.1.0";
+    inherit version;
 
     # Sans l'appli Android ni la documentation : les modifier ne reconstruit rien.
     src = lib.fileset.toSource {
@@ -41,6 +46,7 @@ let
           ../build.gradle.kts
           ../settings.gradle.kts
           ../gradle.properties
+          ../version.txt
         ]
       );
     };
@@ -71,6 +77,14 @@ let
       runHook postInstall
     '';
   });
+  # Une mise à jour faite depuis l'appli vit dans un lien du dossier de l'utilisateur : elle remplace ce paquet tant qu'elle est plus récente.
+  # Entre le yt-dlp du système et celui de la mise à jour, le plus récent sert.
+  lanceur = ''
+    if [[ "''${SILLON_YT_DLP_VERSION:-}" < "${yt-dlp.version}" ]]; then export SILLON_YT_DLP_VERSION="${yt-dlp.version}" SILLON_YT_DLP="${yt-dlp}/bin"; fi
+    maj="''${XDG_DATA_HOME:-''${HOME:-}/.local/share}/sillon/version"
+    if [[ -x "$maj/bin/sillon" && -r "$maj/share/sillon/code" ]] && read -r code < "$maj/share/sillon/code" && [[ "$code" -gt ${toString (code version)} ]]; then exec "$maj/bin/sillon" "$@"; fi
+    export PATH="$SILLON_YT_DLP:$PATH"
+  '';
 in
 stdenvNoCC.mkDerivation {
   pname = "sillon";
@@ -95,11 +109,16 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -Dm644 ${./sillon.svg} $out/share/icons/hicolor/scalable/apps/sillon.svg
+    mkdir -p $out/share/sillon
+    echo ${version} > $out/share/sillon/version
+    echo ${toString (code version)} > $out/share/sillon/code
     makeWrapper ${lib.getExe jre} $out/bin/sillon \
+      --run ${lib.escapeShellArg lanceur} \
+      --set SILLON_LANCEUR $out/bin/sillon \
       --add-flags "-XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xshare:auto -cp '${jars}/*' sillon.bureau.MainKt" \
       --run '[ -n "$LC_ALL$LC_CTYPE$LANG" ] || export LC_CTYPE=C.UTF-8' \
-      --prefix PATH : ${lib.makeBinPath [ yt-dlp ffmpeg-headless deno ]} \
-      --suffix PATH : ${lib.makeBinPath [ xdg-utils ]} \
+      --prefix PATH : ${lib.makeBinPath [ ffmpeg-headless deno ]} \
+      --suffix PATH : ${lib.makeBinPath [ xdg-utils gitMinimal ]} \
       --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath libsFenetre}
     runHook postInstall
   '';
