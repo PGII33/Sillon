@@ -11,6 +11,7 @@ Environ une adresse sur cinq ne donne que le début du son et refuse le reste, t
 
 ## Consequences
 
-- L'attente restante, 2 à 5 s, est celle de yt-dlp, pas du son.
+- L'attente restante, 2 à 5 s, est celle de yt-dlp, pas du son. Elle est prise à l'avance pour les trois premiers morceaux affichés (recherche et adresse, sans le son) : YouTube reçoit donc des demandes pour des essais qui n'auront pas lieu. Davantage ferait passer pour un robot.
+- Sur PC, le son arrivé d'avance est gardé en mémoire, cinq minutes au plus, pour que les à-coups du réseau ne s'entendent pas.
 - Une adresse expire après quelques heures et ne vaut que pour la connexion qui l'a demandée. Sur Android, le morceau se charge vite jusqu'au bout, donc changer de réseau le coupe rarement ; sinon, relancer la lecture demande une nouvelle adresse.
 - Un essai ne s'écoute pas hors ligne.

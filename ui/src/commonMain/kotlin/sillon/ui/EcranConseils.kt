@@ -29,6 +29,13 @@ internal fun EcranConseils(vue: Vue, m: PaddingValues) {
         Rayon.Aimees to s.aimeesProposees.size, Rayon.Albums to s.albumsProposes.size, Rayon.Artistes to artistes.size,
         Rayon.PlusTard to s.ranges(Choix.PLUS_TARD).size, Rayon.Ignores to s.ranges(Choix.IGNORE).size,
     )
+    val t = s.trouvailles
+    Preparer(vue, s, when {
+        t != null -> (t.morceaux + t.videos).filter { it.present == null }.map { it.conseil }
+        vue.rayon == Rayon.Aimees -> s.aimeesProposees
+        vue.rayon == Rayon.PlusTard -> s.ranges(Choix.PLUS_TARD).filter { !it.entier }
+        else -> emptyList()
+    })
     val murs = s.trouvailles == null && (vue.rayon == Rayon.Albums || vue.rayon == Rayon.Artistes)
     Grille(m, if (murs) Colonnes.POCHETTES else if (s.trouvailles == null && vue.rayon != Rayon.Aimees) Colonnes.LIGNES else Colonnes.TABLEAU) {
         val champ = @Composable { place: Modifier -> ChampRecherche(vue, vue.demande, "Musique ou album à télécharger", place, { vue.chercherMusique() }, vue::ecrireDemande) }
@@ -43,6 +50,13 @@ internal fun EcranConseils(vue: Vue, m: PaddingValues) {
             Rayon.Ignores -> ranges(vue, s, Choix.IGNORE)
         }
     }
+}
+
+/** L'essai des premiers de la liste sera prêt avant qu'on le demande. */
+@Composable
+private fun Preparer(vue: Vue, s: SuiviConseils, liste: List<Conseil>) {
+    val premiers = liste.filter { it.cle !in s.acquis && it.cle !in s.enCours }.take(3)
+    LaunchedEffect(premiers.map { it.cle }) { vue.preparerEssais(premiers) }
 }
 
 private fun LazyGridScope.trouvailles(vue: Vue, s: SuiviConseils, t: Trouvailles, format: Format) {
@@ -250,6 +264,7 @@ internal fun EcranAlbum(vue: Vue, m: PaddingValues) {
     LaunchedEffect(c.cle, trouve == null) { if (trouve == null) vue.chargerAlbum(c) }
     val decision = s.decisions[c.cle]
     val format = LocalFormat.current
+    Preparer(vue, s, trouve?.manquantes.orEmpty())
     Grille(m, Colonnes.TABLEAU) {
         val album = trouve?.album ?: c.album!!
         val pistes = trouve?.pistes.orEmpty()

@@ -55,6 +55,23 @@ class LecteurPcTest {
         lecteur.fermer()
     }
 
+    @Test fun `un essai se charge d'avance, même en pause`() {
+        val source = ByteArrayInputStream(ByteArray(192 * 2_000))
+        val avance = LecteurPc({
+            object : SortieSon {
+                override fun ecrire(octets: ByteArray, debut: Int, taille: Int): Int { Thread.sleep(2); return taille }
+                override fun pause(oui: Boolean) {}
+                override fun finir() {}
+                override fun close() {}
+            }
+        }, { _, _ -> Decodage(source) {} })
+        avance.jouer(listOf(Morceau(File("e"), "e", "X", duree = 2, adresse = "https://exemple")))
+        avance.basculer()
+        val limite = System.currentTimeMillis() + 5_000
+        while (source.available() > 0) { check(System.currentTimeMillis() < limite) { "reste ${source.available()}" }; Thread.sleep(2) }
+        avance.fermer()
+    }
+
     @Test fun `un essai coupé par le réseau se dit en panne`() {
         retenu = false
         lecteur.jouer(listOf(Morceau(File("e"), "illisible", "X", duree = 200, adresse = "https://exemple")))

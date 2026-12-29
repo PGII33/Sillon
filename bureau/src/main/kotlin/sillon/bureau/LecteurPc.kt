@@ -7,6 +7,8 @@ import sillon.Lecteur
 import sillon.Morceau
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
+import java.util.concurrent.LinkedBlockingQueue
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.LineUnavailableException
@@ -39,6 +41,45 @@ internal class Decodage(val son: InputStream, private val arreter: () -> Unit) :
 /** Une coupure ne doit pas passer pour la fin du morceau. */
 private val RESEAU = listOf("-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "5xx", "-reconnect_delay_max", "4", "-rw_timeout", "15000000")
 
+/** Son gardé d'avance pour un essai : de quoi ne pas entendre les à-coups du réseau. Cinq minutes, une soixantaine de Mo. */
+private const val AVANCE_MORCEAUX = 5 * 60 * 1000 / 40
+
+/** Lit [source] aussi vite qu'elle vient, sans attendre que le son soit joué. */
+private class Reserve(source: InputStream) : InputStream() {
+    private val morceaux = LinkedBlockingQueue<ByteArray>(AVANCE_MORCEAUX)
+    @Volatile private var panne: IOException? = null
+    private var courant = ByteArray(0)
+    private var lu = 0
+    private var fini = false
+
+    private val fil = thread(name = "reserve", isDaemon = true) {
+        try {
+            try {
+                do { val m = source.readNBytes(40 * OCTETS_PAR_MS); morceaux.put(m) } while (m.isNotEmpty())
+            } catch (e: IOException) { panne = e; morceaux.put(ByteArray(0)) }
+        } catch (_: InterruptedException) {}
+    }
+
+    override fun read(): Int = ByteArray(1).let { if (read(it, 0, 1) < 0) -1 else it[0].toInt() and 0xff }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        if (lu == courant.size && !fini) {
+            courant = try { morceaux.take() } catch (_: InterruptedException) { throw InterruptedIOException() }
+            lu = 0
+            fini = courant.isEmpty()
+        }
+        if (fini) { panne?.let { throw it }; return -1 }
+        val n = minOf(len, courant.size - lu)
+        courant.copyInto(b, off, lu, lu + n)
+        lu += n
+        return n
+    }
+
+    /** Le décodage doit être arrêté avant : une lecture en cours ne s'interrompt pas. */
+    override fun close() { fil.interrupt(); morceaux.clear(); morceaux.offer(ByteArray(0)) }
+}
+
 private fun decoder(morceau: Morceau, depart: Long): Decodage {
     val processus = ProcessBuilder(
         listOf("ffmpeg", "-nostdin", "-v", "quiet") + (if (morceau.adresse != null) RESEAU else emptyList()) +
@@ -58,6 +99,7 @@ internal class LecteurPc(
     private inner class Tour(val morceau: Morceau, val depart: Long) {
         var sortie: SortieSon? = null
         var decodage: Decodage? = null
+        private var reserve: Reserve? = null
         val valable: Boolean get() = actuel === this
 
         /** Rend la main quand le morceau est fini, ou null s'il a été remplacé. */
@@ -65,11 +107,12 @@ internal class LecteurPc(
             val d = decoder(morceau, depart)
             val s = try { ouvrir() } catch (e: Exception) { d.close(); throw e }
             synchronized(verrou) { decodage = d; sortie = s; if (!valable) return null.also { fermer() }; if (!etat.value.joue) s.pause(true) }
+            val son = if (morceau.adresse == null) d.son else synchronized(verrou) { if (!valable) return null; Reserve(d.son).also { reserve = it } }
             val tampon = ByteArray(40 * OCTETS_PAR_MS)
             var joues = 0L
             var vue = -1L
             while (true) {
-                val lus = try { d.son.readNBytes(tampon, 0, tampon.size) } catch (e: IOException) { if (valable) throw e else return null }
+                val lus = try { son.readNBytes(tampon, 0, tampon.size) } catch (e: IOException) { if (valable) throw e else return null }
                 if (lus == 0) break
                 if (joues == 0L) synchronized(verrou) { if (valable) etat.update { it.copy(charge = false) } }
                 var ecrits = 0
@@ -87,7 +130,7 @@ internal class LecteurPc(
             return true
         }
 
-        fun fermer() { decodage?.close(); sortie?.close() }
+        fun fermer() { decodage?.close(); reserve?.close(); sortie?.close() }
     }
 
     private fun lancer(index: Int, depart: Long = 0, joue: Boolean = true): Unit = synchronized(verrou) {

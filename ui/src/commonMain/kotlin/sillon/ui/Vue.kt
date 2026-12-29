@@ -297,6 +297,13 @@ class Vue(val espace: Espace, val atelier: Atelier, val etabli: Etabli, val cons
         recherches = portee.launch { try { runInterruptible(Dispatchers.IO) { conseiller.chercherMusique(texte) } } catch (e: java.io.IOException) { erreur = expliquer(e) } }
     }
 
+    private var avance: Job? = null
+    /** Les essais de [liste] se préparent sans que rien ne s'affiche. */
+    fun preparerEssais(liste: List<Conseil>) {
+        avance?.cancel()
+        avance = portee.launch { runInterruptible(Dispatchers.IO) { conseiller.preparerEssais(liste) } }
+    }
+
     private var essai: Job? = null
     /** Écoute un conseil sans l'ajouter à la bibliothèque. Une seconde demande le met en pause, ou renonce s'il se prépare encore. */
     fun essayer(c: Conseil) {
