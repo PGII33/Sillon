@@ -7,6 +7,7 @@ import java.io.File
 import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
 
 /** Ce qu'une interface montre des conseils et de leurs téléchargements. Les ensembles et tables ont pour clé [Conseil.cle]. */
 data class SuiviConseils(
@@ -54,6 +55,9 @@ data class Trouvailles(
     /** Distingue deux recherches du même texte. */
     internal val jeton: Any = Any(),
 )
+
+/** Autant d'essais sont préparés à l'avance : davantage ferait passer pour un robot. */
+private const val ESSAIS_PREPARES = 3
 
 /**
  * Suggère des morceaux à partir des vidéos aimées et des albums déjà entamés, et télécharge ceux que l'utilisateur choisit.
@@ -313,6 +317,35 @@ class Conseiller(
 
     // ---- Essai
 
+    /** Vidéo trouvée pour un conseil déjà préparé : la chercher à nouveau prendrait plusieurs secondes. */
+    private val essayees = ConcurrentHashMap<String, Video>()
+    /** Un essai demandé pendant sa préparation à l'avance l'attend, au lieu de tout refaire. */
+    private val verrous = ConcurrentHashMap<String, ReentrantLock>()
+    private val miseEnRoute = ReentrantLock()
+
+    /** La vidéo d'un conseil et l'adresse de son son. */
+    private fun source(c: Conseil): Pair<String, String> {
+        miseEnRoute.lockInterruptibly()
+        try { outils.preparer {} } finally { miseEnRoute.unlock() }
+        val verrou = verrous.getOrPut(c.cle) { ReentrantLock() }
+        verrou.lockInterruptibly()
+        try {
+            val video = c.video ?: essayees[c.cle] ?: videoDe(c) ?: throw SonIndisponible(INTROUVABLE)
+            essayees[c.cle] = video
+            return video.id to outils.telechargeur.adresse(video.id)
+        } finally { verrou.unlock() }
+    }
+
+    /**
+     * Prépare à l'avance l'essai des premiers conseils affichés, pour qu'il démarre aussitôt. Sans rien dire : au premier refus, on s'arrête là,
+     * pour ne pas insister auprès de YouTube. S'exécute sur le fil appelant ; l'interrompre y renonce.
+     */
+    fun preparerEssais(conseils: List<Conseil>) {
+        for (c in conseils.take(ESSAIS_PREPARES)) {
+            try { arretable { source(c) } } catch (e: InterruptedException) { throw e } catch (_: Exception) { return }
+        }
+    }
+
     /**
      * De quoi écouter un conseil sans l'enregistrer. Null si c'est impossible : [SuiviConseils.echecs] dit pourquoi.
      * S'exécute sur le fil appelant ; l'interrompre y renonce.
@@ -322,9 +355,8 @@ class Conseiller(
         try {
             val raison = try {
                 return arretable {
-                    outils.preparer {}
-                    val video = c.video ?: videoDe(c) ?: throw SonIndisponible(INTROUVABLE)
-                    Morceau(File(video.id), c.titre, c.artiste, c.album?.titre, piste = c.piste, duree = c.duree, conseil = c, adresse = outils.telechargeur.adresse(video.id))
+                    val (video, adresse) = source(c)
+                    Morceau(File(video), c.titre, c.artiste, c.album?.titre, piste = c.piste, duree = c.duree, conseil = c, adresse = adresse)
                 }
             } catch (e: InterruptedException) { throw e } catch (e: Exception) { expliquer(e) }
             etat.update { it.copy(echecs = it.echecs + (c.cle to raison)) }

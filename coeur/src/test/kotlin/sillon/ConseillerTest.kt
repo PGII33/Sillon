@@ -93,6 +93,15 @@ class ConseillerTest {
         assertEquals(listOf(nom, null, invite, null), presence(Conseil("C'est pas du rap...", "Bigflo & Oli", album = discovery), Conseil("Gangsta", "Bigflo & Oli"), pistes[2], absente))
     }
 
+    @Test fun `un essai préparé à l'avance ne cherche plus sa vidéo`() {
+        surYoutube += Video("v", "One More Time", "Daft Punk - Topic", 300)
+        val c = conseiller()
+        c.preparerEssais(listOf(pistes[0]))
+        surYoutube.clear()
+        assertEquals("https://exemple/v", c.essayer(pistes[0])!!.adresse)
+        assertTrue(telecharges.isEmpty()); assertEquals(emptyList<String>(), fichiers())
+    }
+
     @Test fun `un essai s'écoute sans rien ajouter à la bibliothèque`() {
         val video = Video("a", "Artiste - Un", "A", 200); aimees = listOf(video)
         val c = conseiller(); c.chercher(); val un = c.suivi.value.aimeesProposees.single()

@@ -110,7 +110,10 @@ class YtDlp(private val programme: Programme = Programme("yt-dlp")) : Telecharge
         private val TAILLE = Regex("""[?&]clen=(\d+)""")
 
         private fun optionsAdresse(complet: Boolean) =
-            listOf("--ignore-config", "--no-playlist", "--no-warnings", "--socket-timeout", "20", "-f", "bestaudio[protocol=https]/bestaudio", "--print", "SILLON\t%(url)s") + if (complet) emptyList() else RAPIDE
+            listOf("--ignore-config", "--no-playlist", "--no-warnings", "--socket-timeout", "20", "-f", "bestaudio[protocol=https]/bestaudio", "--print", "SILLON\t%(url)s") + if (complet) emptyList() else RAPIDE_ADRESSE
+
+        /** Seul un son servi d'un bloc est lu : les listes de morceaux ne sont pas demandées. */
+        private val RAPIDE_ADRESSE = listOf(RAPIDE[0], "${RAPIDE[1]};skip=hls,dash")
 
         fun options(dossier: File, mp3: Boolean, complet: Boolean) = buildList {
             addAll(listOf("--ignore-config", "--no-playlist", "--ignore-errors", "--no-warnings", "--no-progress"))
